@@ -21,6 +21,7 @@ Werte ersetzen:
 ```sh
 openssl rand -hex 32     # POSTGRES_PASSWORD
 openssl rand -base64 24  # ADMIN_PASSWORD
+openssl rand -hex 32     # SETTINGS_SECRET
 ```
 
 Pflichtwerte in `.env`:
@@ -100,7 +101,7 @@ Der Restore ist erst akzeptiert, wenn er auf einer Testinstanz erfolgreich war.
 ./scripts/backup.sh
 git pull
 docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile public up -d --build
-curl -fsS https://DOMAIN/api/health
+curl -fsS https://deine-domain.de/api/health
 ```
 
 ## 7. Sicherheits-Check vor Go-Live

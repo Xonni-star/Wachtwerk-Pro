@@ -1,77 +1,216 @@
 # Wachtwerk Pro – Produktionsversion
 
-Produktionsfundament für die Wachtwerk-Dienstplanung:
+Dienstplanung für Sicherheitsdienste: Mitarbeiter, Objekte, Schichtmodelle,
+Abwesenheiten, PDF-Matrizen und E-Mail-Versand.
 
 - Node 22 + Express 5
 - PostgreSQL 16
-- Lokale Konten mit scrypt-Passworthashes
-- Pflicht-TOTP für alle Konten
-- Serverseitige Sessions in PostgreSQL, HttpOnly-Cookie, CSRF-Token
-- Security-Header, Login-Rate-Limit
-- Selbst gehostete Inter-Variable-Schrift (SIL OFL)
-- Docker Compose mit App, PostgreSQL, Mailpit und optionalem Caddy/TLS
+- Lokale Konten mit scrypt-Passworthashes und Pflicht-TOTP
+- Serverseitige Sessions, CSRF-Schutz, Rate-Limit, Security-Header
+- Rollen- und Objektbereichsfilter serverseitig
+- PDF-Erzeugung und SMTP-Versand serverseitig
+- Docker Compose mit App, PostgreSQL, Mailpit (Test) und Caddy/TLS
+- Domain und SMTP werden **in der App** eingetragen, nicht in `.env`
 
-## Start
+---
+
+## Voraussetzungen
+
+- Docker Engine 24+ mit Docker Compose v2
+- Server mit 2 vCPU, 2 GB RAM und 20 GB Speicher (empfohlen)
+- Domain, deren DNS-A-Record auf den Server zeigt
+- Offene Ports 80 und 443
+- SMTP-Zugang eines Providers (später in der App eintragbar)
+
+---
+
+## Schnellstart lokal (Test)
 
 ```sh
+git clone https://github.com/Xonni-star/Wachtwerk-Pro.git
+cd Wachtwerk-Pro
 cp .env.example .env
-# .env anpassen: POSTGRES_PASSWORD, ADMIN_PASSWORD, ADMIN_EMAIL
+```
+
+In `.env` ein sicheres `ADMIN_PASSWORD` (mindestens 12 Zeichen) und ein
+`SETTINGS_SECRET` eintragen:
+
+```sh
+openssl rand -hex 32
+```
+
+Dann starten:
+
+```sh
 docker compose --profile test up -d --build
 ```
 
-Danach: <http://127.0.0.1:8095>
+- App: <http://127.0.0.1:8095>
+- Mailpit (Test-Postfach): <http://127.0.0.1:8025>
 
-Beim ersten Login mit `ADMIN_EMAIL` / `ADMIN_PASSWORD` anmelden. Es erscheint die TOTP-Einrichtung: Secret in der Authenticator-App hinterlegen (oder otpauth-Link öffnen), 6-stelligen Code bestätigen. Ab dann ist der Code bei jeder Anmeldung nötig.
+Beim ersten Login mit `ADMIN_EMAIL` / `ADMIN_PASSWORD` anmelden. Es erscheint
+die **TOTP-Einrichtung**: QR-Code mit einer Authenticator-App scannen und den
+6-stelligen Code bestätigen. Ab dann ist der Code bei jeder Anmeldung nötig.
 
-Mailpit (nur Test): <http://127.0.0.1:8025>
+Das Testprofil legt Demo-Daten an (`SEED_DEMO=true`). Für einen echten Betrieb
+immer das Produktionsprofil unten verwenden.
 
-## Öffentliches Deployment (später)
+---
 
-Domain und SMTP werden nach dem ersten Login in der App unter
-**Einstellungen → Domain & E-Mail-Versand** eingetragen. Es sind keine
-Domain- oder SMTP-Werte in `.env` nötig.
+## Produktionsinstallation
+
+### 1. Server vorbereiten
+
+- DNS-A-Record der Wunschdomain auf die Server-IP setzen.
+- Firewall: nur 22 (SSH), 80 und 443 öffnen. Die Datenbank bleibt intern.
+- Docker und Docker Compose installieren.
+
+### 2. Projekt holen
 
 ```sh
-docker compose --profile public -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+git clone https://github.com/Xonni-star/Wachtwerk-Pro.git
+cd Wachtwerk-Pro
 ```
 
-DNS der gewünschten Domain auf den Server zeigen lassen, dann die Domain in der
-App speichern. Caddy stellt per On-Demand-TLS automatisch das Zertifikat aus.
-`COOKIE_SECURE=true` ist im Produktionsprofil bereits gesetzt.
+### 3. `.env` erzeugen
 
-## Status
+```sh
+cp .env.production.example .env
+```
 
-Die Fachmodule laufen jetzt über API und PostgreSQL:
+Drei Werte mit sicheren Zufallswerten erzeugen und in `.env` eintragen:
 
-- Anmeldung mit lokalen Konten und Pflicht-TOTP
-- Dienstplanung, Mitarbeiter, Kunden/Objekte, Abwesenheiten, Anträge, Berichte
-- Rollen- und Objektbereichsfilter serverseitig
-- Änderungsprotokoll und Gelbmarkierungen
-- Objekt-Monat-Versionen in PostgreSQL
-- PDF-Erzeugung und SMTP-Versand serverseitig (Mailpit im Test)
-- Einstellungen, Logo, Rechtstexte
+```sh
+openssl rand -hex 32     # POSTGRES_PASSWORD
+openssl rand -base64 24  # ADMIN_PASSWORD (mindestens 16 Zeichen)
+openssl rand -hex 32     # SETTINGS_SECRET
+```
 
-Die Oberfläche entspricht weiterhin dem Wachtwerk-MVP, jetzt ohne `localStorage`-Persistenz und ohne Demo-Kontowechsel.
+Zusätzlich in `.env` setzen:
 
-### Testkonten
+```sh
+ADMIN_EMAIL=admin@deine-firma.de
+ADMIN_NAME=Administrator
+SEED_DEMO=false
+COOKIE_SECURE=true
+```
 
-- Administrator: `ADMIN_EMAIL` / `ADMIN_PASSWORD` aus `.env`
-- Demo-Konten: `u1`–`u5` mit `DEMO_PASSWORD` aus `.env`
-- Beim ersten Login wird TOTP eingerichtet.
+`DOMAIN` und `SMTP_*` sind **nicht** nötig. Diese Werte werden nach dem ersten
+Login in der App gespeichert.
 
-### E-Mail testen
+### 4. Starten
 
-Mailpit: <http://127.0.0.1:8025>. Im Testprofil sendet die App über `SMTP_HOST=mailpit`, `SMTP_PORT=1025`. Für echten Versand die SMTP-Zugangsdaten in der App unter **Einstellungen → Domain & E-Mail-Versand** eintragen und dort eine Testmail senden. Die Zugangsdaten werden verschlüsselt auf dem Server gespeichert, nicht im Browser.
+```sh
+docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile public up -d --build
+```
 
-### Wichtige Grenzen
+Prüfen:
 
-- Seed-Daten sind synthetisch. Für echte Personendaten `SEED_DEMO=false` setzen und Konten/Stammdaten kontrolliert anlegen.
-- Vor Produktivbetrieb: DSGVO-Unterlagen, Backup/Restore-Test, Security-Review, Betriebskonzept.
-- Öffentliches Deployment über Caddy ist vorbereitet, aber noch nicht aktiviert.
+```sh
+docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
+curl -fsS http://127.0.0.1:8095/api/health
+```
 
-## Sicherheit
+### 5. Erster Login (SSH-Tunnel)
 
-- Keine Secrets im Repository; `.env` ist ignoriert.
-- Datenbank nur im internen Docker-Netz, kein Host-Port.
-- App läuft als non-root `node`-User.
-- Vor echten Personendaten: `docs/PRODUCTION.md` vollständig abarbeiten, DSGVO-Unterlagen und Backup/Restore-Test.
+Solange noch keine Domain eingetragen ist, läuft der erste Login über einen
+SSH-Tunnel. Secure-Cookies funktionieren auf `127.0.0.1`.
+
+```sh
+ssh -L 8095:127.0.0.1:8095 benutzer@server
+```
+
+Dann lokal <http://127.0.0.1:8095> öffnen und mit `ADMIN_EMAIL` /
+`ADMIN_PASSWORD` anmelden. TOTP einrichten.
+
+### 6. Domain und SMTP in der App eintragen
+
+**Einstellungen → Domain & E-Mail-Versand**
+
+1. Öffentliche Adresse eintragen, z. B. `https://dienstplan.deine-firma.de`.
+2. Speichern. Caddy stellt beim ersten HTTPS-Aufruf automatisch das
+   TLS-Zertifikat aus (On-Demand-TLS).
+3. SMTP-Server, Port, Benutzer, Passwort und Absenderadresse eintragen.
+4. **Testmail senden** und den Eingang prüfen.
+
+Das SMTP-Passwort wird AES-256-GCM-verschlüsselt in PostgreSQL gespeichert und
+nie an den Browser zurückgegeben. E-Mail-Schaltflächen erscheinen erst, wenn
+SMTP konfiguriert ist.
+
+### 7. Produktionscheck
+
+```sh
+./scripts/prod-check.sh
+```
+
+Der Check liest Domain und SMTP aus der Datenbank. Fehlende Angaben werden als
+`INFO` gemeldet, sicherheitskritische Punkte als `FAIL`.
+
+Danach `https://deine-domain.de` aufrufen und prüfen, ob das Zertifikat gültig
+ist. Erst danach echte Benutzer und Stammdaten anlegen.
+
+---
+
+## Backups
+
+```sh
+./scripts/backup.sh
+```
+
+Erzeugt `backups/wachtwerk-<Zeitstempel>.sql.gz` und löscht Dateien älter als
+14 Tage. Empfohlen: täglicher Cronjob plus verschlüsselte Offsite-Kopie.
+
+Wiederherstellen:
+
+```sh
+./scripts/restore.sh backups/wachtwerk-YYYYMMDD-HHMMSS.sql.gz
+```
+
+Der Restore verlangt eine Bestätigung mit `JA`. Vorher testen – ein
+ungetestetes Backup ist kein Backup.
+
+---
+
+## Updates
+
+```sh
+./scripts/backup.sh
+git pull
+docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile public up -d --build
+curl -fsS https://deine-domain.de/api/health
+```
+
+---
+
+## Nützliche Befehle
+
+```sh
+# Logs
+docker compose -f docker-compose.yml -f docker-compose.prod.yml logs -f app
+
+# Status
+docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
+
+# Stoppen
+docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile public down
+
+# Nur lokaler Testbetrieb
+docker compose --profile test up -d --build
+```
+
+---
+
+## Dokumentation
+
+- `docs/PRODUCTION.md` – Go-Live-Checkliste, Sicherheit, DSGVO, Betrieb
+- `.env.production.example` – Vorlage für die Produktionsumgebung
+
+---
+
+## Wichtige Grenzen
+
+- Nur ein Unternehmen, keine Mandantenfähigkeit.
+- Kein SSO/OIDC; lokale Konten mit Pflicht-TOTP.
+- Keine Lohnabrechnung und keine Zeiterfassungsterminals.
+- Backup/Restore, DSGVO-Unterlagen und Betriebskonzept sind Betreiberpflichten.
+- Vor echten Personendaten: `docs/PRODUCTION.md` vollständig abarbeiten.
