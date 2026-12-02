@@ -195,6 +195,11 @@ async function applyStatePatch(pool, user, incoming, baseVersion) {
         }
         const keep = incomingUsers.map(u => u.id).filter(Boolean);
         if (keep.length) await client.query('DELETE FROM users WHERE id <> ALL($1) AND id <> $2', [keep, user.id]);
+        const adminCount = await client.query("SELECT count(*)::int AS n FROM users WHERE role='admin' AND status='Aktiv'");
+        if (adminCount.rows[0].n < 1) {
+          await client.query('ROLLBACK');
+          return { validation: 'Mindestens ein aktiver Administrator muss erhalten bleiben.' };
+        }
         await client.query('DELETE FROM coverages');
         for (const c of incomingState.coverages || []) await client.query('INSERT INTO coverages (id, user_id, site_id, from_date, to_date, data) VALUES ($1,$2,$3,$4,$5,$6)', [c.id, c.userId, c.siteId, c.from, c.to, c]);
         if (incomingState.company) await client.query('INSERT INTO settings (id, data) VALUES (1,$1) ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data', [stripSecrets(incomingState.company)]);

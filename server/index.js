@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { readState, filterStateForUser, applyStatePatch, stripSecrets, scopeFor } = require('./state');
 const { sendMatrices } = require('./mail');
+const QRCode = require('qrcode');
 
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -171,6 +172,14 @@ function requireCsrf(req, res, next) {
   next();
 }
 
+function requireSameOrigin(req, res, next) {
+  const origin = req.get('origin');
+  if (!origin) return next();
+  const allowed = process.env.PUBLIC_ORIGIN;
+  if (allowed && origin !== allowed) return res.status(403).json({ error: 'Origin nicht erlaubt' });
+  next();
+}
+
 function publicUser(session) {
   return {
     id: session.user_id,
@@ -202,7 +211,8 @@ app.post('/api/auth/login', loginLimiter, async (req, res, next) => {
     if (!user || !scryptVerify(password, user.password_hash)) {
       return res.status(401).json({ error: 'E-Mail oder Passwort falsch' });
     }
-    const { sid, csrf, expires } = await createSession(user.id, !user.totp_enabled ? false : false);
+    await pool.query('DELETE FROM sessions WHERE expires_at < now()');
+    const { sid, csrf, expires } = await createSession(user.id, false);
     res.cookie(SESSION_COOKIE, sid, {
       httpOnly: true,
       sameSite: 'lax',
@@ -220,12 +230,14 @@ app.get('/api/auth/me', requireSession(false), async (req, res) => {
 
 app.get('/api/auth/totp/setup', requireSession(false), requireCsrf, async (req, res) => {
   if (req.session.totp_enabled) return res.status(409).json({ error: 'TOTP ist bereits aktiviert' });
-  const secret = generateTotpSecret();
-  await pool.query('UPDATE users SET totp_secret = $1 WHERE id = $2', [secret, req.session.user_id]);
+  const { rows } = await pool.query('SELECT totp_secret FROM users WHERE id = $1', [req.session.user_id]);
+  const secret = rows[0]?.totp_secret || generateTotpSecret();
+  if (!rows[0]?.totp_secret) await pool.query('UPDATE users SET totp_secret = $1 WHERE id = $2', [secret, req.session.user_id]);
   const label = encodeURIComponent(`Wachtwerk:${req.session.email}`);
   const issuer = encodeURIComponent('Wachtwerk');
   const uri = `otpauth://totp/${label}?secret=${secret}&issuer=${issuer}&algorithm=SHA1&digits=6&period=30`;
-  res.json({ secret, otpauth: uri });
+  const qrDataUrl = await QRCode.toDataURL(uri, { margin: 1, width: 220 });
+  res.json({ secret, otpauth: uri, qrDataUrl });
 });
 
 app.post('/api/auth/totp/verify', requireSession(false), requireCsrf, async (req, res) => {
@@ -268,17 +280,20 @@ app.get('/api/bootstrap', requireSession(true), async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-app.patch('/api/state', requireSession(true), requireCsrf, async (req, res, next) => {
+app.patch('/api/state', requireSession(true), requireCsrf, requireSameOrigin, async (req, res, next) => {
+  const users = req.body?.state?.users;
+  if (Array.isArray(users) && users.some(u => u.password && String(u.password).length < 12)) return res.status(400).json({ error: 'Passwort muss mindestens 12 Zeichen haben.' });
   try {
     const user = { id: req.session.user_id, name: req.session.name, email: req.session.email, role: req.session.role, employeeId: req.session.employee_id, siteIds: req.session.site_ids || [] };
     const result = await applyStatePatch(pool, user, req.body?.state, req.body?.version);
     if (result.conflict) return res.status(409).json({ error: 'Konflikt: Der Stand wurde zwischenzeitlich geändert.', version: result.version });
     if (result.forbidden) return res.status(403).json({ error: 'Keine Berechtigung' });
+    if (result.validation) return res.status(400).json({ error: result.validation });
     res.json({ ok: true, version: result.version });
   } catch (err) { next(err); }
 });
 
-app.post('/api/mail/matrices', requireSession(true), requireCsrf, async (req, res, next) => {
+app.post('/api/mail/matrices', requireSession(true), requireCsrf, requireSameOrigin, async (req, res, next) => {
   try {
     if (!['management', 'admin', 'dispatcher', 'site_lead'].includes(req.session.role)) return res.status(403).json({ error: 'Keine Berechtigung' });
     const monthKey = String(req.body?.month || '').slice(0, 7);
@@ -312,7 +327,7 @@ app.get('/api/archives', requireSession(true), async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-app.use(express.static(PUBLIC_DIR, { dotfiles: 'deny', index: 'index.html', maxAge: 0, etag: true }));
+app.use(express.static(PUBLIC_DIR, { dotfiles: 'deny', index: 'index.html', maxAge: 0, etag: true, setHeaders: (res, filePath) => { if (/\.(html|js|css)$/.test(filePath)) res.setHeader('Cache-Control', 'no-store'); } }));
 app.get(/.*/, (_req, res) => res.sendFile(path.join(PUBLIC_DIR, 'index.html')));
 app.use((err, _req, res, _next) => {
   console.error(err);

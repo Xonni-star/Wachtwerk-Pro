@@ -93,3 +93,5 @@ button.ghost { background: #eef3fa; color: var(--text); }
   .card { padding: 22px 18px; }
   .brand h1 { font-size: 22px; }
 }
+
+.qr{width:180px;height:180px;display:none;margin:0 auto 12px;border-radius:10px;background:#fff}

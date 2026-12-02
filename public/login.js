@@ -48,6 +48,7 @@ async function startSetup() {
   try {
     const setup = await api('/api/auth/totp/setup');
     $('#totp-secret').textContent = setup.secret;
+    if (setup.qrDataUrl) { $('#totp-qr').src = setup.qrDataUrl; $('#totp-qr').style.display = 'block'; }
     $('#totp-uri').href = setup.otpauth;
     show('setup-view');
   } catch (err) {

@@ -1,4 +1,4 @@
-# Wachtwerk Pro – Phase 1 Fundament
+# Wachtwerk Pro – Produktionsversion
 
 Produktionsfundament für die Wachtwerk-Dienstplanung:
 
@@ -16,7 +16,7 @@ Produktionsfundament für die Wachtwerk-Dienstplanung:
 ```sh
 cp .env.example .env
 # .env anpassen: POSTGRES_PASSWORD, ADMIN_PASSWORD, ADMIN_EMAIL
-docker compose up -d --build
+docker compose --profile test up -d --build
 ```
 
 Danach: <http://127.0.0.1:8095>
@@ -69,4 +69,4 @@ Mailpit: <http://127.0.0.1:8025>. Die App sendet über `SMTP_HOST=mailpit`, `SMT
 - Keine Secrets im Repository; `.env` ist ignoriert.
 - Datenbank nur im internen Docker-Netz, kein Host-Port.
 - App läuft als non-root `node`-User.
-- Vor echten Personendaten: Phase 2–5 abschließen, DSGVO-Unterlagen und Backup/Restore-Test.
+- Vor echten Personendaten: `docs/PRODUCTION.md` vollständig abarbeiten, DSGVO-Unterlagen und Backup/Restore-Test.
