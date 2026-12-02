@@ -127,3 +127,16 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS employee_id TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS site_ids JSONB NOT NULL DEFAULT '[]'::jsonb;
 
 ALTER TABLE meta ADD COLUMN IF NOT EXISTS version INT NOT NULL DEFAULT 1;
+
+CREATE TABLE IF NOT EXISTS server_settings (
+  id INT PRIMARY KEY CHECK (id = 1),
+  public_url TEXT,
+  smtp_host TEXT,
+  smtp_port INT,
+  smtp_secure BOOLEAN NOT NULL DEFAULT false,
+  smtp_user TEXT,
+  smtp_pass_enc TEXT,
+  mail_from TEXT,
+  mail_from_name TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

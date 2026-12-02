@@ -27,12 +27,17 @@ Mailpit (nur Test): <http://127.0.0.1:8025>
 
 ## Öffentliches Deployment (später)
 
+Domain und SMTP werden nach dem ersten Login in der App unter
+**Einstellungen → Domain & E-Mail-Versand** eingetragen. Es sind keine
+Domain- oder SMTP-Werte in `.env` nötig.
+
 ```sh
-# DOMAIN in .env setzen, DNS auf den Server zeigen lassen
-docker compose --profile public up -d --build
+docker compose --profile public -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
 
-Caddy übernimmt TLS. `COOKIE_SECURE=true` setzen, sobald HTTPS aktiv ist.
+DNS der gewünschten Domain auf den Server zeigen lassen, dann die Domain in der
+App speichern. Caddy stellt per On-Demand-TLS automatisch das Zertifikat aus.
+`COOKIE_SECURE=true` ist im Produktionsprofil bereits gesetzt.
 
 ## Status
 
@@ -56,7 +61,7 @@ Die Oberfläche entspricht weiterhin dem Wachtwerk-MVP, jetzt ohne `localStorage
 
 ### E-Mail testen
 
-Mailpit: <http://127.0.0.1:8025>. Die App sendet über `SMTP_HOST=mailpit`, `SMTP_PORT=1025`. Für echten Versand SMTP-Zugangsdaten in `.env` setzen und den Stack neu starten.
+Mailpit: <http://127.0.0.1:8025>. Im Testprofil sendet die App über `SMTP_HOST=mailpit`, `SMTP_PORT=1025`. Für echten Versand die SMTP-Zugangsdaten in der App unter **Einstellungen → Domain & E-Mail-Versand** eintragen und dort eine Testmail senden. Die Zugangsdaten werden verschlüsselt auf dem Server gespeichert, nicht im Browser.
 
 ### Wichtige Grenzen
 

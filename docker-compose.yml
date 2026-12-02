@@ -26,7 +26,7 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD fehlt}
       ADMIN_NAME: ${ADMIN_NAME:-Administrator}
       DEMO_PASSWORD: ${DEMO_PASSWORD:-Demo-2026!Change}
-      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-1025}
       SMTP_SECURE: ${SMTP_SECURE:-false}
       SMTP_USER: ${SMTP_USER:-}
@@ -36,6 +36,7 @@ services:
       SEED_DEMO: ${SEED_DEMO:-true}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
+      SETTINGS_SECRET: ${SETTINGS_SECRET:-}
       SESSION_HOURS: ${SESSION_HOURS:-8}
     depends_on:
       db:
@@ -59,8 +60,6 @@ services:
   caddy:
     image: caddy:2-alpine
     profiles: ["public"]
-    environment:
-      DOMAIN: ${DOMAIN:-localhost}
     ports:
       - "80:80"
       - "443:443"
@@ -72,6 +71,7 @@ services:
       - app
     networks:
       - default
+      - backend
     restart: unless-stopped
 
 volumes:

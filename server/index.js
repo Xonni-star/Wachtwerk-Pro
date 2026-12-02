@@ -8,7 +8,8 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { readState, filterStateForUser, applyStatePatch, stripSecrets, scopeFor } = require('./state');
-const { sendMatrices } = require('./mail');
+const { sendMatrices, sendTestMail, smtpConfig } = require('./mail');
+const { getServerSettings, saveServerSettings } = require('./settings');
 const QRCode = require('qrcode');
 
 const PORT = Number(process.env.PORT || 8080);
@@ -173,11 +174,20 @@ function requireCsrf(req, res, next) {
 }
 
 function requireSameOrigin(req, res, next) {
-  const origin = req.get('origin');
-  if (!origin) return next();
-  const allowed = process.env.PUBLIC_ORIGIN;
-  if (allowed && origin !== allowed) return res.status(403).json({ error: 'Origin nicht erlaubt' });
-  next();
+  (async () => {
+    const origin = req.get('origin');
+    if (!origin) return next();
+    try {
+      if (new URL(origin).host === req.get('host')) return next();
+    } catch (_) { /* ungültiger Origin */ }
+    const allowed = [process.env.PUBLIC_ORIGIN].filter(Boolean).map(v => String(v).replace(/\/$/, ''));
+    try {
+      const settings = await getServerSettings(pool, false);
+      if (settings.publicUrl) allowed.push(String(settings.publicUrl).replace(/\/$/, ''));
+    } catch (_) { /* Einstellungen optional */ }
+    if (allowed.length && !allowed.includes(origin)) return res.status(403).json({ error: 'Origin nicht erlaubt' });
+    next();
+  })().catch(next);
 }
 
 function publicUser(session) {
@@ -195,9 +205,26 @@ function publicUser(session) {
 app.get('/api/health', async (_req, res) => {
   try {
     await pool.query('SELECT 1');
-    res.json({ ok: true, service: 'wachtwerk-pro', version: '2.0.0' });
+    res.json({ ok: true, service: 'wachtwerk-pro', version: '2.1.0' });
   } catch (_) {
     res.status(503).json({ ok: false });
+  }
+});
+
+// Caddy fragt hier vor der Zertifikatsausstellung, ob die Domain freigegeben ist.
+// Die Domain wird vom Benutzer in den Einstellungen eingetragen; ohne Eintrag
+// werden keine TLS-Zertifikate ausgestellt.
+app.get('/api/tls/allow', async (req, res) => {
+  try {
+    const settings = await getServerSettings(pool, false);
+    const target = settings.publicUrl || process.env.PUBLIC_ORIGIN || '';
+    let host = '';
+    try { host = new URL(target).hostname.toLowerCase(); } catch (_) { /* keine gültige URL */ }
+    const domain = String(req.query.domain || '').toLowerCase().replace(/\.$/, '');
+    if (host && domain === host) return res.status(200).send('ok');
+    res.status(403).send('denied');
+  } catch (_) {
+    res.status(403).send('denied');
   }
 });
 
@@ -262,6 +289,53 @@ app.get('/api/admin/users', requireSession(true), async (req, res) => {
   res.json({ users: rows });
 });
 
+app.get('/api/admin/settings', requireSession(true), async (req, res, next) => {
+  try {
+    if (!['admin', 'management'].includes(req.session.role)) return res.status(403).json({ error: 'Keine Berechtigung' });
+    const settings = await getServerSettings(pool, false);
+    res.json({ settings: { ...settings, effectivePublicUrl: settings.publicUrl || process.env.PUBLIC_ORIGIN || '', smtpConfigured: Boolean(smtpConfig({ ...settings, smtpPass: '' })) } });
+  } catch (err) { next(err); }
+});
+
+app.put('/api/admin/settings', requireSession(true), requireCsrf, requireSameOrigin, async (req, res, next) => {
+  try {
+    if (req.session.role === 'site_lead') return res.status(403).json({ error: 'Keine Berechtigung' });
+    if (!['admin', 'management'].includes(req.session.role)) return res.status(403).json({ error: 'Keine Berechtigung' });
+    const body = req.body || {};
+    const publicUrl = String(body.publicUrl || '').trim().replace(/\/$/, '');
+    if (publicUrl && !/^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(publicUrl)) return res.status(400).json({ error: 'Domain muss als vollständige URL angegeben werden, z. B. https://dienstplan.firma.de' });
+    const smtpHost = String(body.smtpHost || '').trim();
+    const smtpPort = Number(body.smtpPort || 587);
+    if (smtpHost && (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65535)) return res.status(400).json({ error: 'SMTP-Port ist ungültig' });
+    const smtpUser = String(body.smtpUser || '').trim();
+    const mailFrom = String(body.mailFrom || '').trim();
+    if (mailFrom && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mailFrom)) return res.status(400).json({ error: 'Absenderadresse ist ungültig' });
+    if (smtpUser && !body.smtpPass && !body.hasStoredPass) {
+      const current = await getServerSettings(pool, false);
+      if (!current.hasSmtpPass) return res.status(400).json({ error: 'Für den SMTP-Benutzer fehlt das Passwort' });
+    }
+    const settings = await saveServerSettings(pool, {
+      publicUrl, smtpHost, smtpPort, smtpSecure: Boolean(body.smtpSecure), smtpUser,
+      smtpPass: String(body.smtpPass || ''), clearSmtpPass: Boolean(body.clearSmtpPass),
+      mailFrom, mailFromName: String(body.mailFromName || '').trim()
+    });
+    res.json({ ok: true, settings: { ...settings, effectivePublicUrl: settings.publicUrl || process.env.PUBLIC_ORIGIN || '', smtpConfigured: Boolean(smtpConfig({ ...settings, smtpPass: '' })) } });
+  } catch (err) { next(err); }
+});
+
+app.post('/api/admin/settings/test-mail', requireSession(true), requireCsrf, requireSameOrigin, async (req, res, next) => {
+  try {
+    if (!['admin', 'management'].includes(req.session.role)) return res.status(403).json({ error: 'Keine Berechtigung' });
+    const to = String(req.body?.to || req.session.email || '').trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) return res.status(400).json({ error: 'Ungültige Empfängeradresse' });
+    const result = await sendTestMail(pool, to);
+    if (result.unavailable) return res.status(400).json({ error: 'SMTP ist noch nicht konfiguriert. Bitte zuerst Host und Absender speichern.' });
+    res.json({ ok: true, to });
+  } catch (err) {
+    res.status(502).json({ error: 'Versand fehlgeschlagen: ' + String(err.message || err) });
+  }
+});
+
 app.get('/app', async (req, res, next) => {
   try {
     const session = await loadSession(req);
@@ -275,7 +349,8 @@ app.get('/api/bootstrap', requireSession(true), async (req, res, next) => {
     const full = await readState(pool);
     const user = { id: req.session.user_id, name: req.session.name, email: req.session.email, role: req.session.role, employeeId: req.session.employee_id, siteIds: req.session.site_ids || [] };
     const state = filterStateForUser(full, user);
-    state.company = { ...(state.company || {}), emailEnabled: Boolean(process.env.SMTP_HOST), archiveEndpoint: '/api/archives' };
+    const settings = await getServerSettings(pool, false);
+    state.company = { ...(state.company || {}), emailEnabled: Boolean(smtpConfig({ ...settings, smtpPass: '' }) || process.env.SMTP_HOST), publicUrl: settings.publicUrl || process.env.PUBLIC_ORIGIN || '', archiveEndpoint: '/api/archives' };
     res.json({ user, csrfToken: req.session.csrf_token, version: full._version, state });
   } catch (err) { next(err); }
 });

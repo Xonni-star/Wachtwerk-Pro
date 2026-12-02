@@ -7,7 +7,7 @@ Diese Anleitung beschreibt den letzten Schritt vom getesteten Docker-Stack zum �
 - Server in Deutschland/EU mit Docker und Docker Compose
 - Domain, DNS-A-Record auf den Server
 - Ports 80 und 443 erreichbar
-- SMTP-Zugang eines Providers (Host, Port, Benutzer, Passwort, Absender)
+- SMTP-Zugang eines Providers (Host, Port, Benutzer, Passwort, Absender) – wird später in der App eingetragen
 - Entscheidung zu DSGVO-Unterlagen (VVT, AVV, Löschkonzept, ggf. DSFA/Betriebsrat)
 
 ## 2. Konfiguration
@@ -23,14 +23,22 @@ openssl rand -hex 32     # POSTGRES_PASSWORD
 openssl rand -base64 24  # ADMIN_PASSWORD
 ```
 
-Pflichtwerte:
+Pflichtwerte in `.env`:
 
 - `ADMIN_EMAIL`, `ADMIN_PASSWORD` (mindestens 16 Zeichen)
 - `POSTGRES_PASSWORD` (mindestens 20 Zeichen)
+- `SETTINGS_SECRET` (mindestens 32 Zeichen, verschlüsselt das SMTP-Passwort)
 - `SEED_DEMO=false`
 - `COOKIE_SECURE=true`
-- `DOMAIN=wachtwerk.deine-firma.de`
-- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`
+
+Domain und SMTP werden **nicht** in `.env` eingetragen. Nach dem ersten Login
+öffnest du **Einstellungen → Domain & E-Mail-Versand** und trägst dort ein:
+
+- Öffentliche Adresse, z. B. `https://dienstplan.deine-firma.de`
+- SMTP-Server, Port, Benutzer, Passwort, Absenderadresse und Absendername
+
+Die Werte werden serverseitig gespeichert; das SMTP-Passwort AES-256-GCM-verschlüsselt.
+E-Mail-Schaltflächen erscheinen erst, wenn ein SMTP-Server konfiguriert ist.
 
 ## 3. Start
 
@@ -38,7 +46,9 @@ Pflichtwerte:
 docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile public up -d --build
 ```
 
-Caddy holt automatisch ein TLS-Zertifikat für `DOMAIN`.
+Caddy nutzt On-Demand-TLS: Es stellt ein Zertifikat aus, sobald die in der App
+gespeicherte Domain per DNS auf den Server zeigt und zum ersten Mal über HTTPS
+aufgerufen wird. Vorher werden keine Zertifikate angefordert.
 
 Danach:
 
@@ -48,10 +58,25 @@ Danach:
 
 ## 4. Erster Login
 
-- `https://DOMAIN`
-- Admin-E-Mail und -Passwort aus `.env`
-- TOTP einrichten (QR-Code)
-- Danach echte Benutzer und Stammdaten anlegen; keine Demo-Daten.
+Der erste Login erfolgt über einen SSH-Tunnel, solange noch keine Domain
+eingetragen ist (Secure-Cookies funktionieren auf `127.0.0.1`):
+
+```sh
+ssh -L 8095:127.0.0.1:8095 benutzer@server
+```
+
+Dann lokal `http://127.0.0.1:8095` öffnen und mit `ADMIN_EMAIL` /
+`ADMIN_PASSWORD` aus `.env` anmelden. TOTP einrichten (QR-Code).
+
+Anschließend **Einstellungen → Domain & E-Mail-Versand**:
+
+1. Öffentliche Adresse eintragen, z. B. `https://dienstplan.deine-firma.de`.
+2. DNS-A-Record dieser Domain auf den Server zeigen lassen.
+3. SMTP-Zugang eintragen und **Testmail senden**.
+
+Ab jetzt leitet Caddy HTTP auf HTTPS um, und das TLS-Zertifikat wird beim
+ersten Aufruf automatisch ausgestellt. Danach echte Benutzer und Stammdaten
+anlegen; keine Demo-Daten.
 
 ## 5. Backups
 
@@ -83,7 +108,8 @@ curl -fsS https://DOMAIN/api/health
 - [ ] `SEED_DEMO=false`, keine Demo-Konten
 - [ ] starke Passwörter, TOTP für alle Konten
 - [ ] `COOKIE_SECURE=true`, HTTPS erzwungen
-- [ ] SMTP echt konfiguriert, Testmail angekommen
+- [ ] Domain in den App-Einstellungen gespeichert, DNS zeigt auf den Server
+- [ ] SMTP in den App-Einstellungen gespeichert, Testmail angekommen
 - [ ] Firewall: nur 22, 80, 443 offen; DB nicht von außen erreichbar
 - [ ] Backup und Restore getestet
 - [ ] Logs enthalten keine Passwörter/TOTP-Secrets

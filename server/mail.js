@@ -2,6 +2,28 @@
 
 const PDFDocument = require('pdfkit');
 const nodemailer = require('nodemailer');
+const { getServerSettings } = require('./settings');
+
+function smtpConfig(settings) {
+  const s = settings || {};
+  const host = s.smtpHost || process.env.SMTP_HOST || '';
+  if (!host) return null;
+  return {
+    host,
+    port: Number(s.smtpPort || process.env.SMTP_PORT || 1025),
+    secure: s.smtpHost ? Boolean(s.smtpSecure) : process.env.SMTP_SECURE === 'true',
+    auth: (s.smtpUser || process.env.SMTP_USER)
+      ? { user: s.smtpUser || process.env.SMTP_USER, pass: s.smtpUser ? (s.smtpPass || '') : (process.env.SMTP_PASS || '') }
+      : undefined
+  };
+}
+
+function mailFrom(settings) {
+  const s = settings || {};
+  const address = s.mailFrom || process.env.MAIL_FROM || 'dienstplan@example.invalid';
+  const name = s.mailFromName || process.env.MAIL_FROM_NAME || 'Wachtwerk';
+  return `"${String(name).replace(/"/g, '')}" <${address}>`;
+}
 
 const timeToMin = (t) => {
   const [h, m] = String(t || '00:00').split(':').map(Number);
@@ -97,18 +119,14 @@ function recipientsFor(state, siteIds, monthKey) {
 
 async function sendMatrices(pool, state, options) {
   const { monthKey, siteIds, user } = options;
-  const smtpHost = process.env.SMTP_HOST;
-  if (!smtpHost) return { unavailable: true };
+  const settings = await getServerSettings(pool, true);
+  const smtp = smtpConfig(settings);
+  if (!smtp) return { unavailable: true };
   const recipients = recipientsFor(state, siteIds, monthKey);
   if (!recipients.length) return { sent: 0, failed: 0, versions: [] };
 
-  const transport = nodemailer.createTransport({
-    host: smtpHost,
-    port: Number(process.env.SMTP_PORT || 1025),
-    secure: process.env.SMTP_SECURE === 'true',
-    auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS || '' } : undefined
-  });
-  const from = `"${process.env.MAIL_FROM_NAME || 'Wachtwerk'}" <${process.env.MAIL_FROM || 'dienstplan@example.invalid'}>`;
+  const transport = nodemailer.createTransport(smtp);
+  const from = mailFrom(settings);
   const meta = monthMeta(monthKey);
   let sent = 0, failed = 0, lastError = '';
   const sentEmployees = [];
@@ -159,4 +177,18 @@ async function sendMatrices(pool, state, options) {
   return { sent, failed, versions, lastError };
 }
 
-module.exports = { sendMatrices, matrixPdf, recipientsFor, monthMeta };
+async function sendTestMail(pool, to) {
+  const settings = await getServerSettings(pool, true);
+  const smtp = smtpConfig(settings);
+  if (!smtp) return { unavailable: true };
+  const transport = nodemailer.createTransport(smtp);
+  await transport.sendMail({
+    from: mailFrom(settings),
+    to,
+    subject: 'Wachtwerk · Testmail',
+    text: 'Diese Testmail bestätigt, dass der serverseitige SMTP-Versand in Wachtwerk funktioniert.'
+  });
+  return { sent: 1 };
+}
+
+module.exports = { sendMatrices, matrixPdf, recipientsFor, monthMeta, sendTestMail, smtpConfig };
