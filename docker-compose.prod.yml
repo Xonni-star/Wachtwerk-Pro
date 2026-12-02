@@ -3,7 +3,7 @@ services:
     environment:
       NODE_ENV: production
       COOKIE_SECURE: "true"
-      SEED_DEMO: "false"
+      SEED_TEST_DATA: "false"
     read_only: true
     tmpfs:
       - /tmp

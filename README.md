@@ -52,7 +52,7 @@ Beim ersten Login mit `ADMIN_EMAIL` / `ADMIN_PASSWORD` anmelden. Es erscheint
 die **TOTP-Einrichtung**: QR-Code mit einer Authenticator-App scannen und den
 6-stelligen Code bestätigen. Ab dann ist der Code bei jeder Anmeldung nötig.
 
-Das Testprofil legt Demo-Daten an (`SEED_DEMO=true`). Für einen echten Betrieb
+Das Testprofil legt Testdaten an (`SEED_TEST_DATA=true`). Für einen echten Betrieb
 immer das Produktionsprofil unten verwenden.
 
 ---
@@ -91,7 +91,7 @@ Zusätzlich in `.env` setzen:
 ```sh
 ADMIN_EMAIL=admin@deine-firma.de
 ADMIN_NAME=Administrator
-SEED_DEMO=false
+SEED_TEST_DATA=false
 COOKIE_SECURE=true
 ```
 

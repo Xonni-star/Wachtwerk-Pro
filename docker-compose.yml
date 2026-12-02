@@ -25,7 +25,7 @@ services:
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.invalid}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD fehlt}
       ADMIN_NAME: ${ADMIN_NAME:-Administrator}
-      DEMO_PASSWORD: ${DEMO_PASSWORD:-Demo-2026!Change}
+      TEST_DATA_PASSWORD: ${TEST_DATA_PASSWORD:-Test-2026!Change}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-1025}
       SMTP_SECURE: ${SMTP_SECURE:-false}
@@ -33,7 +33,7 @@ services:
       SMTP_PASS: ${SMTP_PASS:-}
       MAIL_FROM: ${MAIL_FROM:-dienstplan@example.invalid}
       MAIL_FROM_NAME: ${MAIL_FROM_NAME:-Wachtwerk}
-      SEED_DEMO: ${SEED_DEMO:-true}
+      SEED_TEST_DATA: ${SEED_TEST_DATA:-false}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
       SETTINGS_SECRET: ${SETTINGS_SECRET:-}

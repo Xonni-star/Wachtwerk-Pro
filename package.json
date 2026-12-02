@@ -1,8 +1,8 @@
 {
   "name": "wachtwerk-pro",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
-  "description": "Wachtwerk Produktionsfundament: Docker, PostgreSQL, Auth, TOTP",
+  "description": "Wachtwerk – Dienstplanung und Einsatzsteuerung für Sicherheitsdienste",
   "main": "server/index.js",
   "scripts": {
     "start": "node server/index.js",

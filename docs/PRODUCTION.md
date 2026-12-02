@@ -29,7 +29,7 @@ Pflichtwerte in `.env`:
 - `ADMIN_EMAIL`, `ADMIN_PASSWORD` (mindestens 16 Zeichen)
 - `POSTGRES_PASSWORD` (mindestens 20 Zeichen)
 - `SETTINGS_SECRET` (mindestens 32 Zeichen, verschlüsselt das SMTP-Passwort)
-- `SEED_DEMO=false`
+- `SEED_TEST_DATA=false`
 - `COOKIE_SECURE=true`
 
 Domain und SMTP werden **nicht** in `.env` eingetragen. Nach dem ersten Login
@@ -77,7 +77,7 @@ Anschließend **Einstellungen → Domain & E-Mail-Versand**:
 
 Ab jetzt leitet Caddy HTTP auf HTTPS um, und das TLS-Zertifikat wird beim
 ersten Aufruf automatisch ausgestellt. Danach echte Benutzer und Stammdaten
-anlegen; keine Demo-Daten.
+anlegen; keine Testdaten.
 
 ## 5. Backups
 
@@ -106,7 +106,7 @@ curl -fsS https://deine-domain.de/api/health
 
 ## 7. Sicherheits-Check vor Go-Live
 
-- [ ] `SEED_DEMO=false`, keine Demo-Konten
+- [ ] `SEED_TEST_DATA=false`, keine Testkonten
 - [ ] starke Passwörter, TOTP für alle Konten
 - [ ] `COOKIE_SECURE=true`, HTTPS erzwungen
 - [ ] Domain in den App-Einstellungen gespeichert, DNS zeigt auf den Server

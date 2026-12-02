@@ -205,7 +205,7 @@ function publicUser(session) {
 app.get('/api/health', async (_req, res) => {
   try {
     await pool.query('SELECT 1');
-    res.json({ ok: true, service: 'wachtwerk-pro', version: '2.1.0' });
+    res.json({ ok: true, service: 'wachtwerk-pro', version: '2.2.0' });
   } catch (_) {
     res.status(503).json({ ok: false });
   }
@@ -428,20 +428,22 @@ async function seed() {
   }
 }
 
-async function seedDemoState() {
+async function seedTestData() {
   await pool.query("INSERT INTO meta (id, version) VALUES (1,1) ON CONFLICT (id) DO NOTHING");
-  if (process.env.SEED_DEMO === 'false') return;
+  const seedSetting = process.env.SEED_TEST_DATA;
+  if (seedSetting === 'false') return;
+  if (!seedSetting && process.env.NODE_ENV === 'production') return;
   const count = await pool.query('SELECT count(*)::int AS n FROM employees');
   if (count.rows[0].n > 0) return;
   const seedFile = path.join(__dirname, '..', 'db', 'seed-state.json');
   if (!fs.existsSync(seedFile)) return;
   const seed = JSON.parse(fs.readFileSync(seedFile, 'utf8'));
-  const demoPassword = String(process.env.DEMO_PASSWORD || 'Demo-2026!Change');
+  const testPassword = String(process.env.TEST_DATA_PASSWORD || 'Test-2026!Change');
   for (const u of seed.users || []) {
     await pool.query(
       `INSERT INTO users (id,email,name,role,password_hash,employee_id,site_ids,status)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (id) DO NOTHING`,
-      [u.id, u.email, u.name, u.role, scryptHash(demoPassword), u.employeeId || null, JSON.stringify(u.siteIds || []), u.status || 'Aktiv']
+      [u.id, u.email, u.name, u.role, scryptHash(testPassword), u.employeeId || null, JSON.stringify(u.siteIds || []), u.status || 'Aktiv']
     );
   }
   for (const e of seed.employees || []) await pool.query('INSERT INTO employees (id, number, data) VALUES ($1,$2,$3) ON CONFLICT (id) DO NOTHING', [e.id, e.number || '', e]);
@@ -455,7 +457,7 @@ async function seedDemoState() {
   for (const [employeeId, seenAt] of Object.entries(seed.changeSeen || {})) await pool.query('INSERT INTO change_seen (employee_id, seen_at) VALUES ($1,$2) ON CONFLICT (employee_id) DO NOTHING', [employeeId, seenAt]);
   await pool.query('INSERT INTO settings (id, data) VALUES (1,$1) ON CONFLICT (id) DO NOTHING', [stripSecrets(seed.company || {})]);
   await pool.query('UPDATE meta SET last_dispatch_at = $1, highlights_cleared_at = $2 WHERE id = 1', [seed.lastDispatchAt || null, seed.highlightsClearedAt || null]);
-  console.log(`Demo-Daten geladen (${(seed.employees || []).length} Mitarbeiter).`);
+  console.log(`Testdaten geladen (${(seed.employees || []).length} Mitarbeiter).`);
 }
 
 async function waitForDb() {
@@ -469,6 +471,6 @@ async function waitForDb() {
   await waitForDb();
   await migrate();
   await seed();
-  await seedDemoState();
+  await seedTestData();
   app.listen(PORT, HOST, () => console.log(`Wachtwerk Pro läuft auf http://${HOST}:${PORT}`));
 })().catch((err) => { console.error(err); process.exit(1); });

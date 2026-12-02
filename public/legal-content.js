@@ -1,6 +1,6 @@
-/* Rechtliche Texte für den Wachtwerk-Demo-Prototyp.
+/* Rechtliche Texte für Wachtwerk.
    Herstellerangaben: ALFA Security Soft (https://alfasecuritysoft.de/rechtliches/impressum/).
-   Unternehmensangaben Nordwacht Sicherheit: Demo-/Platzhalterdaten, vor Veröffentlichung ersetzen. */
+   Unternehmensangaben werden in den Einstellungen gepflegt. */
 (() => {
   const ph = (t) => `<span class="ph">[${t}]</span>`;
   const docs = {};
@@ -30,7 +30,7 @@
     <p>Unsere Website enthält gegebenenfalls Links zu externen Websites Dritter, auf deren Inhalte wir keinen Einfluss haben. Für diese fremden Inhalte übernehmen wir keine Gewähr. Für die Inhalte der verlinkten Seiten ist stets der jeweilige Anbieter oder Betreiber verantwortlich.</p>
     <h3>Urheberrecht</h3>
     <p>Die durch den Seitenbetreiber erstellten Inhalte und Werke auf diesen Seiten unterliegen dem deutschen Urheberrecht. Jede Verwertung außerhalb der Grenzen des Urheberrechts bedarf der vorherigen schriftlichen Zustimmung des jeweiligen Rechteinhabers.</p>
-    <p class="legal-meta">Herstellerhinweis: Wachtwerk ist ein Frontend-Demo-Prototyp. Die hier genannten Angaben kennzeichnen den Hersteller der Software, nicht den Betreiber des jeweils eingesetzten Systems.</p>
+    <p class="legal-meta">Herstellerhinweis: Wachtwerk ist eine Software zur Dienstplanung und Einsatzsteuerung. Die hier genannten Angaben kennzeichnen den Hersteller der Software, nicht den Betreiber des jeweils eingesetzten Systems.</p>
     <p class="legal-meta">Stand: 1. Dezember 2026</p>`;
 
   docs['datenschutz-hersteller'] = `
@@ -44,16 +44,16 @@
     E-Mail: <a href="mailto:datenschutz@alfasecuritysoft.de">datenschutz@alfasecuritysoft.de</a><br>
     Website: <a href="https://alfasecuritysoft.de" target="_blank" rel="noopener">https://alfasecuritysoft.de</a></p>
     <h3>2. Geltungsbereich und Zwecke</h3>
-    <p>Diese Erklärung gilt für die Website und die Softwareangebote von ALFA Security Soft. Verarbeitet werden Daten zur Bereitstellung der Website und der Demo-Anwendung, zur Bearbeitung von Kontakt- und Demoanfragen, zur technischen Sicherheit und zur Kommunikation mit Interessenten und Kunden.</p>
-    <h3>3. Dieser Wachtwerk-Demo-Prototyp</h3>
-    <p>Die Demo-Anwendung ist eine reine Frontend-Anwendung ohne angeschlossene Datenbank und ohne Benutzerkonten auf einem Server. Alle im Programm eingegebenen Demo-Daten – insbesondere Mitarbeiter-, Kunden-, Objekt-, Dienstplan- und Abwesenheitsdaten – werden ausschließlich im <strong>Local Storage des verwendeten Browsers</strong> gespeichert. Es findet keine Übertragung dieser Daten an den Hersteller oder an Dritte statt. Die Daten können jederzeit über die Browser-Einstellungen gelöscht werden.</p>
-    <p>Die Demo verwendet keine Cookies, kein Cookie-Banner, keine Analyse- oder Trackingdienste, keine externen Schriftarten, keine externen Karten, keine Werbenetzwerke und keine externen APIs.</p>
+    <p>Diese Erklärung gilt für die Website und die Softwareangebote von ALFA Security Soft. Verarbeitet werden Daten zur Bereitstellung der Website und der Software, zur Bearbeitung von Kontaktanfragen, zur technischen Sicherheit und zur Kommunikation mit Interessenten und Kunden.</p>
+    <h3>3. Betrieb durch das einsetzende Unternehmen</h3>
+    <p>Wachtwerk wird vom jeweiligen Sicherheitsdienstunternehmen auf eigener oder angemieteter Infrastruktur betrieben. Verantwortlich für die im System verarbeiteten Beschäftigten-, Kunden- und Einsatzdaten ist das einsetzende Unternehmen. Der Hersteller erhält diese Daten nur, soweit dies für Support, Wartung oder eine ausdrücklich beauftragte Auftragsverarbeitung erforderlich ist.</p>
+    <p>Die Software verwendet keine Analyse- oder Trackingdienste und keine Werbenetzwerke. Schriftarten werden lokal ausgeliefert. Eine Verbindung zu externen Diensten findet nur statt, soweit dies für den E-Mail-Versand über den vom Betreiber konfigurierten SMTP-Server erforderlich ist.</p>
     <h3>4. Hosting der Hersteller-Website</h3>
     <p>ALFA Security Soft betreibt die technische Infrastruktur auf eigener Serverhardware in Deutschland ohne externen Webhosting-Anbieter. Beim Aufruf der Website können insbesondere IP-Adresse, Datum und Uhrzeit, aufgerufene Ressourcen, übertragene Datenmengen, Browser- und Betriebssysteminformationen, Referrer sowie technische Status- und Fehlermeldungen in Serverprotokollen verarbeitet werden. Dies dient der Bereitstellung, Fehleranalyse und Systemsicherheit. Rechtsgrundlage ist Art. 6 Abs. 1 lit. f DSGVO; das berechtigte Interesse liegt im sicheren und störungsfreien Betrieb.</p>
-    <h3>5. Kontakt- und Demoanfragen</h3>
+    <h3>5. Kontaktanfragen</h3>
     <p>Bei einer Kontaktanfrage verarbeiten wir die angegebenen Daten (z. B. Firma, Ansprechpartner, E-Mail-Adresse, optional Telefonnummer, Nachricht und Übermittlungszeitpunkt), um die Anfrage zu bearbeiten. Rechtsgrundlage ist Art. 6 Abs. 1 lit. b DSGVO für vorvertragliche Maßnahmen, sonst Art. 6 Abs. 1 lit. f DSGVO.</p>
     <h3>6. Speicherdauer</h3>
-    <p>Personenbezogene Daten werden nur so lange gespeichert, wie es für den jeweiligen Zweck erforderlich ist oder gesetzliche Aufbewahrungspflichten bestehen. Für Demo-Daten im Browser gilt: Sie bleiben gespeichert, bis sie im Programm oder über die Browser-Einstellungen gelöscht werden.</p>
+    <p>Personenbezogene Daten werden nur so lange gespeichert, wie es für den jeweiligen Zweck erforderlich ist oder gesetzliche Aufbewahrungspflichten bestehen. Im Rahmen von Supportzugriffen verarbeitete Daten werden gelöscht, sobald der Supportfall abgeschlossen ist und keine gesetzlichen Aufbewahrungspflichten entgegenstehen.</p>
     <h3>7. Empfänger und Weitergabe</h3>
     <p>Eine Weitergabe erfolgt nicht zu Werbe- oder Verkaufszwecken. Sie kann nur erfolgen, wenn eine gesetzliche Verpflichtung besteht, eine Behörde oder ein Gericht rechtmäßig Auskunft verlangt oder dies zur Geltendmachung oder Verteidigung von Rechtsansprüchen erforderlich ist. Die Datenübertragung über das Internet erfolgt über den jeweiligen Telekommunikationsanbieter.</p>
     <h3>8. Rechte betroffener Personen</h3>
@@ -146,8 +146,8 @@
     <p>{{supervisoryAuthority}}</p>
     <h3>12. Keine automatisierte Entscheidungsfindung</h3>
     <p>Eine ausschließlich automatisierte Entscheidungsfindung einschließlich Profiling im Sinne von Art. 22 DSGVO findet nicht statt.</p>
-    <h3>13. Hinweis zu diesem Demo-Prototyp</h3>
-    <p>In dieser Demo-Version von Wachtwerk werden alle eingegebenen Daten ausschließlich im Local Storage des Browsers gespeichert. Es findet keine Übertragung an einen Server und keine Verarbeitung durch den Hersteller statt. Die dargestellten Personen, Kunden und Objekte sind frei erfunden. Für den Echtbetrieb sind ein Serverbetrieb mit Zugriffskontrolle, Verschlüsselung, Löschkonzept und Auftragsverarbeitungsverträgen erforderlich.</p>
+    <h3>13. Technischer Betrieb und Datensicherheit</h3>
+    <p>Wachtwerk wird auf einem Server des Betreibers betrieben. Der Zugriff ist durch Benutzerkonten, Rollen, Objektbereiche, Pflicht-TOTP und serverseitige Sitzungen geschützt. Die Übertragung erfolgt über HTTPS. Das SMTP-Passwort wird verschlüsselt gespeichert. Zugriffs- und Änderungsprotokolle unterstützen die Nachvollziehbarkeit. Der Betreiber regelt Löschfristen, Backups und die Rechte von Beschäftigten in einem Lösch- und Berechtigungskonzept.</p>
     <p class="legal-meta">Stand: 1. Dezember 2026</p>`;
 
   window.WACHTWERK_LEGAL = docs;
