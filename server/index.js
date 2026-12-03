@@ -11,6 +11,7 @@ const { readState, filterStateForUser, applyStatePatch, stripSecrets, scopeFor }
 const { sendMatrices, sendTestMail, smtpConfig } = require('./mail');
 const { getServerSettings, saveServerSettings } = require('./settings');
 const QRCode = require('qrcode');
+const { generateTotpSecret, verifyTotp } = require('./totp');
 
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -73,45 +74,6 @@ function scryptVerify(password, stored) {
   } catch (_) {
     return false;
   }
-}
-
-const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-function generateTotpSecret(bytes = 20) {
-  const buf = crypto.randomBytes(bytes);
-  let bits = '';
-  for (const b of buf) bits += b.toString(2).padStart(8, '0');
-  let out = '';
-  for (let i = 0; i + 5 <= bits.length; i += 5) out += B32[parseInt(bits.slice(i, i + 5), 2)];
-  return out;
-}
-function base32Decode(s) {
-  let bits = '';
-  for (const ch of String(s).toUpperCase().replace(/=+$/, '')) {
-    const idx = B32.indexOf(ch);
-    if (idx < 0) continue;
-    bits += idx.toString(2).padStart(5, '0');
-  }
-  const bytes = [];
-  for (let i = 0; i + 8 <= bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2));
-  return Buffer.from(bytes);
-}
-function totpCode(secret, timeMs = Date.now(), step = 30) {
-  const counter = Math.floor(timeMs / 1000 / step);
-  const buf = Buffer.alloc(8);
-  buf.writeBigUInt64BE(BigInt(counter));
-  const hmac = crypto.createHmac('sha1', base32Decode(secret)).update(buf).digest();
-  const offset = hmac[hmac.length - 1] & 0x0f;
-  const code = ((hmac.readUInt32BE(offset) & 0x7fffffff) % 1000000).toString().padStart(6, '0');
-  return code;
-}
-function verifyTotp(secret, code) {
-  const clean = String(code || '').replace(/\s+/g, '');
-  if (!/^\d{6}$/.test(clean)) return false;
-  const now = Date.now();
-  for (const delta of [-1, 0, 1]) {
-    if (crypto.timingSafeEqual(Buffer.from(totpCode(secret, now + delta * 30000)), Buffer.from(clean))) return true;
-  }
-  return false;
 }
 
 function parseCookies(req) {
@@ -185,7 +147,7 @@ function requireSameOrigin(req, res, next) {
       const settings = await getServerSettings(pool, false);
       if (settings.publicUrl) allowed.push(String(settings.publicUrl).replace(/\/$/, ''));
     } catch (_) { /* Einstellungen optional */ }
-    if (allowed.length && !allowed.includes(origin)) return res.status(403).json({ error: 'Origin nicht erlaubt' });
+    if (!allowed.includes(origin)) return res.status(403).json({ error: 'Origin nicht erlaubt' });
     next();
   })().catch(next);
 }
@@ -268,11 +230,35 @@ app.get('/api/auth/totp/setup', requireSession(false), requireCsrf, async (req, 
 });
 
 app.post('/api/auth/totp/verify', requireSession(false), requireCsrf, async (req, res) => {
-  const { rows } = await pool.query('SELECT totp_secret, totp_enabled FROM users WHERE id = $1', [req.session.user_id]);
+  const { rows } = await pool.query('SELECT totp_secret, totp_enabled, totp_failed_attempts, totp_locked_until, totp_last_counter FROM users WHERE id = $1', [req.session.user_id]);
   const user = rows[0];
   if (!user?.totp_secret) return res.status(400).json({ error: 'Kein TOTP-Secret vorhanden' });
-  if (!verifyTotp(user.totp_secret, req.body?.code)) return res.status(401).json({ error: 'Code ungültig' });
-  await pool.query('UPDATE users SET totp_enabled = true WHERE id = $1', [req.session.user_id]);
+  if (user.totp_locked_until && new Date(user.totp_locked_until).getTime() > Date.now()) {
+    return res.status(429).json({ error: 'Zu viele ungültige TOTP-Codes. Bitte später erneut versuchen.' });
+  }
+  const result = verifyTotp(user.totp_secret, req.body?.code);
+  if (!result || !result.valid) {
+    const attempts = Number(user.totp_failed_attempts || 0) + 1;
+    if (attempts >= 5) {
+      await pool.query('UPDATE users SET totp_failed_attempts=$1, totp_locked_until=now()+interval \'15 minutes\' WHERE id=$2', [attempts, req.session.user_id]);
+    } else {
+      await pool.query('UPDATE users SET totp_failed_attempts=$1, totp_locked_until=NULL WHERE id=$2', [attempts, req.session.user_id]);
+    }
+    return res.status(401).json({ error: 'Code ungültig' });
+  }
+  if (user.totp_last_counter !== null && BigInt(result.counter) <= BigInt(user.totp_last_counter)) {
+    return res.status(409).json({ error: 'Dieser TOTP-Code wurde bereits verwendet' });
+  }
+  const counterUpdate = await pool.query(
+    `UPDATE users
+        SET totp_enabled=true, totp_failed_attempts=0, totp_locked_until=NULL, totp_last_counter=$1
+      WHERE id=$2
+        AND (totp_last_counter IS NULL OR totp_last_counter < $1)`,
+    [String(result.counter), req.session.user_id]
+  );
+  if (counterUpdate.rowCount !== 1) {
+    return res.status(409).json({ error: 'Dieser TOTP-Code wurde bereits verwendet' });
+  }
   await pool.query('UPDATE sessions SET totp_ok = true WHERE sid_hash = $1', [req.session.sid_hash]);
   res.json({ ok: true });
 });
@@ -309,6 +295,13 @@ app.put('/api/admin/settings', requireSession(true), requireCsrf, requireSameOri
     if (smtpHost && (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65535)) return res.status(400).json({ error: 'SMTP-Port ist ungültig' });
     const smtpUser = String(body.smtpUser || '').trim();
     const mailFrom = String(body.mailFrom || '').trim();
+    const current = await getServerSettings(pool, false);
+    if (String(body.smtpHost || '').trim() !== current.smtpHost && body.smtpHost && !body.smtpPass && !body.clearSmtpPass) {
+      return res.status(400).json({ error: 'Beim Wechsel des SMTP-Hosts muss das Passwort neu eingegeben werden' });
+    }
+    if (String(body.smtpUser || '').trim() !== current.smtpUser && body.smtpUser && !body.smtpPass && !body.clearSmtpPass) {
+      return res.status(400).json({ error: 'Beim Wechsel des SMTP-Benutzers muss das Passwort neu eingegeben werden' });
+    }
     if (mailFrom && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mailFrom)) return res.status(400).json({ error: 'Absenderadresse ist ungültig' });
     if (smtpUser && !body.smtpPass && !body.hasStoredPass) {
       const current = await getServerSettings(pool, false);
@@ -368,6 +361,91 @@ app.patch('/api/state', requireSession(true), requireCsrf, requireSameOrigin, as
   } catch (err) { next(err); }
 });
 
+app.post('/api/requests/:id/decision', requireSession(true), requireCsrf, requireSameOrigin, async (req, res, next) => {
+  const client = await pool.connect();
+  try {
+    if (!['management', 'admin', 'dispatcher', 'site_lead'].includes(req.session.role)) {
+      return res.status(403).json({ error: 'Keine Berechtigung' });
+    }
+    const decision = String(req.body?.decision || '');
+    if (!['genehmigt', 'abgelehnt'].includes(decision)) {
+      return res.status(400).json({ error: 'Ungültige Entscheidung' });
+    }
+    await client.query('BEGIN');
+    const metaRes = await client.query('SELECT version FROM meta WHERE id=1 FOR UPDATE');
+    const expectedVersion = Number(req.body?.version);
+    if (!Number.isInteger(expectedVersion) || expectedVersion !== Number(metaRes.rows[0]?.version || 1)) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Konflikt: Der Stand wurde zwischenzeitlich geändert.', version: metaRes.rows[0]?.version || 1 });
+    }
+    const requestRes = await client.query('SELECT id, employee_id, status, data FROM requests WHERE id=$1', [String(req.params.id)]);
+    const requestRow = requestRes.rows[0];
+    if (!requestRow) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Antrag nicht gefunden' });
+    }
+    if (requestRow.status !== 'offen') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Antrag wurde bereits bearbeitet' });
+    }
+    if (req.session.role === 'site_lead') {
+      const full = await readState(client);
+      const scope = scopeFor(full, {
+        id: req.session.user_id,
+        role: req.session.role,
+        employeeId: req.session.employee_id,
+        siteIds: req.session.site_ids || []
+      });
+      if (!scope.employeeIds.includes(requestRow.employee_id)) {
+        await client.query('ROLLBACK');
+        return res.status(403).json({ error: 'Antrag liegt außerhalb des Objektbereichs' });
+      }
+    }
+    const request = requestRow.data || {};
+    const decidedAt = new Date().toISOString();
+    await client.query(
+      'UPDATE requests SET status=$1, data=jsonb_set(jsonb_set(jsonb_set(data, $2, to_jsonb($3::text), true), $4, to_jsonb($5::text), true), $6, to_jsonb($7::text), true) WHERE id=$8',
+      [decision, '{decidedBy}', req.session.name, '{decidedAt}', decidedAt, '{status}', decision, requestRow.id]
+    );
+    if (decision === 'genehmigt') {
+      const from = String(request.from || '').slice(0, 10);
+      const to = String(request.to || from).slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'Ungültiger Antragszeitraum' });
+      }
+      const start = new Date(`${from}T00:00:00Z`);
+      const end = new Date(`${to}T00:00:00Z`);
+      for (let d = start; d <= end; d = new Date(d.getTime() + 86400000)) {
+        const date = d.toISOString().slice(0, 10);
+        await client.query(
+          'INSERT INTO absences (id, employee_id, date, data) VALUES ($1,$2,$3,$4)',
+          [`a-${requestRow.id}-${date}`, requestRow.employee_id, date, {
+            id: `a-${requestRow.id}-${date}`,
+            employeeId: requestRow.employee_id,
+            date,
+            type: request.type === 'Wunschfrei' ? 'Wunschfrei' : 'Urlaub',
+            note: request.note || '',
+            requestId: requestRow.id
+          }]
+        );
+      }
+    }
+    const updated = await client.query('UPDATE meta SET version=version+1 WHERE id=1 RETURNING version');
+    await client.query(
+      'INSERT INTO audit_log (actor_id, action, detail) VALUES ($1,$2,$3)',
+      [req.session.user_id, 'request_decision', { requestId: requestRow.id, employeeId: requestRow.employee_id, decision }]
+    );
+    await client.query('COMMIT');
+    res.json({ ok: true, version: updated.rows[0].version });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    next(err);
+  } finally {
+    client.release();
+  }
+});
+
 app.post('/api/mail/matrices', requireSession(true), requireCsrf, requireSameOrigin, async (req, res, next) => {
   try {
     if (!['management', 'admin', 'dispatcher', 'site_lead'].includes(req.session.role)) return res.status(403).json({ error: 'Keine Berechtigung' });
@@ -392,6 +470,7 @@ app.get('/api/archives', requireSession(true), async (req, res, next) => {
     const siteId = String(req.query.siteId || '');
     const month = String(req.query.month || '');
     if (!siteId || !month) return res.status(400).json({ error: 'siteId und month erforderlich' });
+    if (req.session.role === 'employee') return res.status(403).json({ error: 'Keine Berechtigung für Archivdaten' });
     if (req.session.role === 'site_lead') {
       const full = await readState(pool);
       const user = { id: req.session.user_id, role: req.session.role, siteIds: req.session.site_ids || [] };
@@ -415,8 +494,11 @@ async function migrate() {
 }
 
 async function seed() {
-  const email = String(process.env.ADMIN_EMAIL || 'admin@example.invalid').toLowerCase();
-  const password = String(process.env.ADMIN_PASSWORD || 'ChangeMe-Now-2026!');
+  const email = String(process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+  const password = String(process.env.ADMIN_PASSWORD || '');
+  if (String(process.env.SETTINGS_SECRET || '').length < 32) throw new Error('SETTINGS_SECRET muss mindestens 32 Zeichen lang sein');
+  if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('ADMIN_EMAIL fehlt oder ist ungültig');
+  if (password.length < 16) throw new Error('ADMIN_PASSWORD muss mindestens 16 Zeichen lang sein');
   const name = process.env.ADMIN_NAME || 'Administrator';
   const { rows } = await pool.query('SELECT id FROM users WHERE lower(email) = $1', [email]);
   if (!rows.length) {
@@ -430,15 +512,15 @@ async function seed() {
 
 async function seedTestData() {
   await pool.query("INSERT INTO meta (id, version) VALUES (1,1) ON CONFLICT (id) DO NOTHING");
-  const seedSetting = process.env.SEED_TEST_DATA;
-  if (seedSetting === 'false') return;
-  if (!seedSetting && process.env.NODE_ENV === 'production') return;
+  if (process.env.SEED_TEST_DATA !== 'true') return;
+  if (process.env.NODE_ENV === 'production') return;
+  const testPassword = String(process.env.TEST_DATA_PASSWORD || '');
+  if (testPassword.length < 16) throw new Error('TEST_DATA_PASSWORD muss mindestens 16 Zeichen lang sein');
   const count = await pool.query('SELECT count(*)::int AS n FROM employees');
   if (count.rows[0].n > 0) return;
   const seedFile = path.join(__dirname, '..', 'db', 'seed-state.json');
   if (!fs.existsSync(seedFile)) return;
   const seed = JSON.parse(fs.readFileSync(seedFile, 'utf8'));
-  const testPassword = String(process.env.TEST_DATA_PASSWORD || 'Test-2026!Change');
   for (const u of seed.users || []) {
     await pool.query(
       `INSERT INTO users (id,email,name,role,password_hash,employee_id,site_ids,status)

@@ -72,6 +72,9 @@ CREATE TABLE IF NOT EXISTS requests (
   status TEXT NOT NULL,
   data JSONB NOT NULL
 );
+UPDATE requests SET status='offen' WHERE status NOT IN ('offen','genehmigt','abgelehnt');
+ALTER TABLE requests DROP CONSTRAINT IF EXISTS requests_status_check;
+ALTER TABLE requests ADD CONSTRAINT requests_status_check CHECK (status IN ('offen','genehmigt','abgelehnt'));
 
 CREATE TABLE IF NOT EXISTS coverages (
   id TEXT PRIMARY KEY,
@@ -125,6 +128,9 @@ CREATE TABLE IF NOT EXISTS schedule_versions (
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS employee_id TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS site_ids JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_failed_attempts INT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_locked_until TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_last_counter BIGINT;
 
 ALTER TABLE meta ADD COLUMN IF NOT EXISTS version INT NOT NULL DEFAULT 1;
 
