@@ -45,6 +45,11 @@ async function getServerSettings(pool, reveal = false) {
 
 async function saveServerSettings(pool, input) {
   const current = await getServerSettings(pool, true);
+  const hostChanged = String(input.smtpHost || '') !== String(current.smtpHost || '');
+  const userChanged = String(input.smtpUser || '') !== String(current.smtpUser || '');
+  if ((hostChanged || userChanged) && !input.smtpPass && !input.clearSmtpPass) {
+    throw new Error('Bei Änderung von SMTP-Host oder -Benutzer muss das Passwort neu eingegeben werden');
+  }
   const passEnc = input.smtpPass ? encrypt(input.smtpPass) : (input.clearSmtpPass ? null : (current.smtpPass ? encrypt(current.smtpPass) : null));
   await pool.query(
     `INSERT INTO server_settings (id, public_url, smtp_host, smtp_port, smtp_secure, smtp_user, smtp_pass_enc, mail_from, mail_from_name, updated_at)

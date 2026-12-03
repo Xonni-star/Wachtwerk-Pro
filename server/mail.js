@@ -8,10 +8,14 @@ function smtpConfig(settings) {
   const s = settings || {};
   const host = s.smtpHost || process.env.SMTP_HOST || '';
   if (!host) return null;
+  const port = Number(s.smtpPort || process.env.SMTP_PORT || 1025);
+  const secure = s.smtpHost ? Boolean(s.smtpSecure) : process.env.SMTP_SECURE === 'true';
   return {
     host,
-    port: Number(s.smtpPort || process.env.SMTP_PORT || 1025),
-    secure: s.smtpHost ? Boolean(s.smtpSecure) : process.env.SMTP_SECURE === 'true',
+    port,
+    secure,
+    requireTLS: !secure && port !== 1025,
+    tls: { rejectUnauthorized: true },
     auth: (s.smtpUser || process.env.SMTP_USER)
       ? { user: s.smtpUser || process.env.SMTP_USER, pass: s.smtpUser ? (s.smtpPass || '') : (process.env.SMTP_PASS || '') }
       : undefined

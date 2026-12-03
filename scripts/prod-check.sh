@@ -15,7 +15,7 @@ dbval() {
   docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "$1"' sh "$1" 2>/dev/null | tr -d '\r\n' || true
 }
 
-grep -q '^SEED_DEMO=false' .env && check "SEED_DEMO=false" 1 || check "SEED_DEMO=false" 0
+grep -q '^SEED_TEST_DATA=false' .env && check "SEED_TEST_DATA=false" 1 || check "SEED_TEST_DATA=false" 0
 grep -q '^COOKIE_SECURE=true' .env && check "COOKIE_SECURE=true" 1 || check "COOKIE_SECURE=true" 0
 grep -Eq '^ADMIN_PASSWORD=.{16,}' .env && check "ADMIN_PASSWORD stark" 1 || check "ADMIN_PASSWORD stark" 0
 grep -Eq '^POSTGRES_PASSWORD=.{20,}' .env && check "POSTGRES_PASSWORD stark" 1 || check "POSTGRES_PASSWORD stark" 0

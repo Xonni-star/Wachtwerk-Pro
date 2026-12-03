@@ -669,26 +669,22 @@
   function csvExport(rows,filename){const csv=rows.map(r=>r.map(v=>{const raw=String(v??''),guarded=/^[=+@\-\t\r]/.test(raw)?`\t${raw}`:raw;return `"${guarded.replace(/"/g,'""')}"`;}).join(';')).join('\r\n'),blob=new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=filename;a.click();URL.revokeObjectURL(url);toast('CSV-Datei wurde heruntergeladen.');}
   function exportShifts(){const monthShifts=state.shifts.filter(s=>selectedSiteIds.includes(s.siteId)&&dateObj(s.date).getMonth()===month.getMonth()&&dateObj(s.date).getFullYear()===month.getFullYear());csvExport([['Datum','Von','Bis','Kunde','Objekt','Mitarbeiter','Status'],...monthShifts.map(s=>[s.date,s.start,s.end,customerBy(siteBy(s.siteId)?.customerId)?.name||'',siteLabel(s.siteId),s.employeeId?fullName(employeeBy(s.employeeId)||{first:'?',last:''}):'',s.employeeId?'Besetzt':'Offen'])],`dienstplan-${month.getFullYear()}-${String(month.getMonth()+1).padStart(2,'0')}-${selectedSiteIds.length}objekte.csv`);}
   function approveRequest(rid){
-    const r=(state.requests||[]).find(x=>x.id===rid);
-    if(!r||r.status!=='offen')return;
-    if(currentRole()==='site_lead'){const e=employeeBy(r.employeeId);if(!e||!(e.sites||[]).some(x=>scopedSiteIds().includes(x))){toast('Dieser Antrag liegt außerhalb deines Objektbereichs.',true);return;}}
-    const range=datesBetween(r.from,r.to||r.from);
-    const conflicts=state.shifts.filter(x=>x.employeeId===r.employeeId&&range.includes(x.date));
-    if(conflicts.length&&!confirm(`Achtung: ${conflicts.length} bereits geplante Schicht(en) liegen im beantragten Zeitraum.\n\nTrotzdem genehmigen? Die betroffenen Dienste müssen anschließend umbesetzt werden.`))return;
-    range.forEach(d=>{
-      if(!state.absences.some(a=>a.employeeId===r.employeeId&&a.date===d)){
-        state.absences.push({id:id('a'),employeeId:r.employeeId,date:d,type:r.type,note:r.note||'',requestId:r.id});
-      }
-    });
-    r.status='genehmigt';r.decidedBy=currentUser().name;r.decidedAt=new Date().toISOString();
-    save();render();toast(conflicts.length?`Antrag genehmigt – ${conflicts.length} Schicht(en) im Zeitraum prüfen und umbesetzen.`:'Antrag genehmigt und im Kalender eingetragen.');
+    decideRequest(rid,'genehmigt');
   }
   function rejectRequest(rid){
+    decideRequest(rid,'abgelehnt');
+  }
+  async function decideRequest(rid,decision){
     const r=(state.requests||[]).find(x=>x.id===rid);
     if(!r||r.status!=='offen')return;
     if(currentRole()==='site_lead'){const e=employeeBy(r.employeeId);if(!e||!(e.sites||[]).some(x=>scopedSiteIds().includes(x))){toast('Dieser Antrag liegt außerhalb deines Objektbereichs.',true);return;}}
-    r.status='abgelehnt';r.decidedBy=currentUser().name;r.decidedAt=new Date().toISOString();
-    save();render();toast('Antrag abgelehnt.');
+    const res=await fetch(`/api/requests/${encodeURIComponent(rid)}/decision`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({decision,version:appVersion})});
+    const data=await res.json().catch(()=>({}));
+    if(!res.ok){toast(data.error||'Antrag konnte nicht bearbeitet werden.',true);return;}
+    appVersion=data.version;
+    const boot=await fetch('/api/bootstrap');
+    if(boot.ok){const b=await boot.json();state=b.state;appVersion=b.version;render();}
+    toast(decision==='genehmigt'?'Antrag genehmigt und serverseitig als Abwesenheit eingetragen.':'Antrag abgelehnt.');
   }
   function action(el){const a=el.dataset.action,idv=el.dataset.id;
     if(a==='profile-menu'){const u=currentUser();showInfoModal('Konto',`<p class="subheading" style="margin-top:0"><b>${safe(u.name)}</b><br>${safe(u.email)} · ${safe(roleNames[u.role]||u.role)}</p>`,false,`<button class="btn" data-action="close-modal">Schließen</button><button class="btn btn-primary" data-action="logout">Abmelden</button>`);return;}
