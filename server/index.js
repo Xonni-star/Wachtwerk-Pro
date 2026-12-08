@@ -180,16 +180,16 @@ function publicUser(session) {
 
 async function licenseServerRequest(apiPath, body) {
   if (!LICENSE_SERVER_URL) throw Object.assign(new Error('Lizenzserver ist nicht konfiguriert'), { statusCode: 503 });
-  if (!LICENSE_SERVER_ACTIVATION_TOKEN) throw Object.assign(new Error('Lizenzserver-Token fehlt'), { statusCode: 503 });
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
   try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (LICENSE_SERVER_ACTIVATION_TOKEN) {
+      headers.Authorization = `Bearer ${LICENSE_SERVER_ACTIVATION_TOKEN}`;
+    }
     const response = await fetch(`${LICENSE_SERVER_URL}${apiPath}`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${LICENSE_SERVER_ACTIVATION_TOKEN}`
-      },
+      headers,
       body: JSON.stringify(body),
       signal: controller.signal
     });
@@ -431,7 +431,7 @@ app.post('/api/license/activate', requireSession(true), requireCsrf, requireSame
     if (!LICENSE_PUBLIC_KEY_PEM) {
       return res.status(503).json({ error: 'Oeffentlicher Lizenzschluessel ist nicht konfiguriert' });
     }
-    if (!LICENSE_SERVER_URL || !LICENSE_SERVER_ACTIVATION_TOKEN) {
+    if (!LICENSE_SERVER_URL) {
       return res.status(503).json({ error: 'Lizenzserver ist nicht konfiguriert' });
     }
 
