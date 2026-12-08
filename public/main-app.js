@@ -2,7 +2,7 @@
   'use strict';
   const today = new Date();
   const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-  let state={employees:[],customers:[],sites:[],shifts:[],absences:[],requests:[],coverages:[],changeLog:[],changeSeen:{},scheduleArchives:[],company:{},users:[]}, view='dashboard', search='', month=new Date(today.getFullYear(),today.getMonth(),1), selectedSiteIds=[], employeeFilter='all', modalMode=null, legalDoc='impressum-hersteller', legalReturn='dashboard', appVersion=0, csrfToken='', saveTimer=null;
+  let state={employees:[],customers:[],sites:[],shifts:[],absences:[],requests:[],coverages:[],changeLog:[],changeSeen:{},scheduleArchives:[],company:{},users:[],license:{status:'unconfigured'}}, view='dashboard', search='', month=new Date(today.getFullYear(),today.getMonth(),1), selectedSiteIds=[], employeeFilter='all', modalMode=null, legalDoc='impressum-hersteller', legalReturn='dashboard', appVersion=0, csrfToken='', saveTimer=null;
   const currentUser=()=> (state.users||[]).find(u=>u.id===state.activeUserId)||(state.users||[])[0]||{id:'',name:'',email:'',role:'employee'};
   const currentRole=()=>currentUser().role;
   const isEmployee=()=>currentRole()==='employee';
@@ -10,6 +10,7 @@
   const isFullScope=()=>['management','admin','dispatcher'].includes(currentRole());
   const canManageUsers=()=>['management','admin'].includes(currentRole());
   const canManageCompany=()=>['management','admin'].includes(currentRole());
+  const canManageLicense=()=>['management','admin'].includes(currentRole());
   const COMPANY_REQUIRED=['name','street','zip','city','phone','email','managingDirector','registerCourt','registerNumber','vatId','permitAuthority','chamber','insurer','privacyEmail'];
   const companyMissing=()=>COMPANY_REQUIRED.filter(k=>!String((state.company||{})[k]||'').trim());
   const companyTokenLabels={companyName:'Firmenname',legalForm:'Rechtsform',street:'Straße und Hausnummer',zip:'PLZ',city:'Ort',country:'Land',phone:'Telefon',email:'E-Mail',website:'Website',managingDirector:'Geschäftsführung',registerCourt:'Registergericht',registerNumber:'Registernummer',vatId:'USt-IdNr.',permitAuthority:'Erlaubnisbehörde',permitNumber:'Aktenzeichen',chamber:'IHK',insurer:'Versicherer',insurerAddress:'Versicherungsanschrift',insuranceScope:'Geltungsbereich',privacyEmail:'Datenschutz-E-Mail',dpoName:'Datenschutzbeauftragte:r',dpoEmail:'DSB-E-Mail',supervisoryAuthority:'Aufsichtsbehörde',vsbg:'VSBG-Erklärung'};
@@ -364,13 +365,66 @@
     <article class="panel legal-doc">${doc}</article>
     <p class="legal-footnote">Wachtwerk · Stand 1. Dezember 2026</p>`;
   }
-  const views={dashboard,schedule,employees,users,absences,me,sites,reports,legal,settings};
-  const titles={dashboard:'Überblick',schedule:'Dienstplanung',employees:'Mitarbeiter',users:'Benutzer & Rechte',absences:'Abwesenheiten',me:'Mein Dienstplan','sites':'Kunden & Objekte',reports:'Berichte',legal:'Rechtliches',settings:'Einstellungen'};
+  function license(){
+    const licenseState=state.license||{status:'unconfigured'};
+    const statusLabels={
+      unconfigured:'Nicht aktiviert',
+      active:'Aktiv',
+      offline:'Offline-Frist aktiv',
+      offline_expired:'Offline-Frist abgelaufen',
+      expired:'Abgelaufen',
+      revoked:'Widerrufen',
+      invalid:'Ungültiges Artefakt'
+    };
+    const featureLabels={
+      scheduling:'Dienstplanung',
+      employee_export:'Mitarbeiterexport',
+      reports:'Berichte',
+      mail:'E-Mail-Versand',
+      archives:'Archiv',
+      settings:'Einstellungen'
+    };
+    const entitlements=Object.entries(licenseState.entitlements||{})
+      .filter(([,value])=>value?.enabled)
+      .map(([feature,value])=>`<li><b>${safe(featureLabels[feature]||feature)}</b>${value.limitValue?` · Limit ${safe(value.limitValue)}`:''}</li>`)
+      .join('');
+    return `${pageTitle('LIZENZVERWALTUNG','Lizenz','Signiertes Lizenzartefakt aktivieren und den lokalen Lizenzstatus prüfen.',`<button class="btn" data-action="refresh-license-status">Status aktualisieren</button>`)}
+      <div class="grid stats-grid">
+        ${stat('Lizenzstatus',statusLabels[licenseState.status]||safe(licenseState.status||'Unbekannt'),'Lokaler Signatur-/Ablaufstatus','▣','green')}
+        ${stat('Offline-Frist',licenseState.offlineGraceDays===7?'7 Tage':licenseState.status==='unconfigured'?'Nicht verfügbar':'Nicht verfügbar','Maximales Offline-Fenster','◷','orange')}
+        ${stat('Installations-ID',safe(licenseState.installationId||'Noch nicht erzeugt'),'Wird für Aktivierung und Statusprüfung verwendet','⌁','blue')}
+        ${stat('Entitlements',Object.keys(licenseState.entitlements||{}).filter(feature=>licenseState.entitlements[feature]?.enabled).length,'Serverseitig geprüfte Funktionen','⚿','green')}
+      </div>
+      <div class="panel-grid" style="margin-top:16px">
+        <article class="panel">
+          <h2>Lizenzartefakt aktivieren</h2>
+          <form id="license-activate-form" class="form-grid">
+            <div class="form-field">
+              <label for="license-artifact-file">Lizenzartefakt laden</label>
+              <input id="license-artifact-file" type="file" accept=".json,application/json">
+            </div>
+            <div class="form-field">
+              <label for="license-artifact-json">Lizenzartefakt als JSON</label>
+              <textarea id="license-artifact-json" name="artifact" rows="10" required></textarea>
+            </div>
+            <button class="btn btn-primary" type="submit">Lizenz aktivieren</button>
+          </form>
+        </article>
+        <article class="panel">
+          <h2>Aktuelle Entitlements</h2>
+          ${entitlements?`<ul class="license-entitlements">${entitlements}</ul>`:'<div class="empty-state">Keine aktiven Entitlements verfügbar.</div>'}
+          <div class="validation-box ${licenseState.entitled?'':'critical'}">${licenseState.entitled?'Lizenz ist signaturgeprüft und serverseitig aktiv.':`Lizenzstatus: ${safe(statusLabels[licenseState.status]||licenseState.status||'Unbekannt')}`}</div>
+        </article>
+      </div>`;
+  }
+  const views={dashboard,schedule,employees,users,absences,me,sites,reports,legal,settings,license};
+  const titles={dashboard:'Überblick',schedule:'Dienstplanung',employees:'Mitarbeiter',users:'Benutzer & Rechte',absences:'Abwesenheiten',me:'Mein Dienstplan','sites':'Kunden & Objekte',reports:'Berichte',legal:'Rechtliches',settings:'Einstellungen',license:'Lizenz'};
   function render(){
     if(isEmployee()&&view!=='me'&&view!=='legal')view='me';
     if(!isEmployee()&&view==='me')view='dashboard';
     if(!canManageUsers()&&view==='users')view='dashboard';
     if(!canManageCompany()&&view==='settings')view='dashboard';
+    if(!canManageLicense()&&view==='license')view='dashboard';
     if(currentRole()==='site_lead'){const allowed=scopedSiteIds();selectedSiteIds=selectedSiteIds.filter(idv=>allowed.includes(idv));if(!selectedSiteIds.length)selectedSiteIds=allowed.slice(0,1);}
     document.body.classList.toggle('role-employee',isEmployee());
     const user=currentUser();
@@ -379,6 +433,7 @@
     document.querySelectorAll('.nav-employee-only').forEach(x=>x.style.display=isEmployee()?'':'none');
     document.querySelectorAll('.nav-item[data-view="users"]').forEach(x=>x.style.display=canManageUsers()?'':'none');
     document.querySelectorAll('.nav-item[data-view="settings"]').forEach(x=>x.style.display=canManageCompany()?'':'none');
+    document.querySelectorAll('.nav-item[data-view="license"]').forEach(x=>x.style.display=canManageLicense()? '':'none');
     document.documentElement.classList.toggle('is-site-lead',currentRole()==='site_lead');
     document.querySelector('#open-count').textContent=state.shifts.filter(s=>!s.employeeId&&s.date>=ymd(today)&&scopedSiteIds().includes(s.siteId)).length;
     page.innerHTML=(views[view]||dashboard)();
@@ -400,7 +455,7 @@
     document.querySelector('#today-label').textContent=new Intl.DateTimeFormat('de-DE',{weekday:'short',day:'2-digit',month:'short'}).format(today);
     page.focus({preventScroll:true});
   }
-  function navigate(v){if(!views[v])return;if(isEmployee()&&v!=='me'&&v!=='legal')v='me';if(!canManageUsers()&&v==='users')v='dashboard';if(!canManageCompany()&&v==='settings')v='dashboard';view=v;search='';document.querySelector('#sidebar').classList.remove('open');render();}
+  function navigate(v){if(!views[v])return;if(isEmployee()&&v!=='me'&&v!=='legal')v='me';if(!canManageUsers()&&v==='users')v='dashboard';if(!canManageCompany()&&v==='settings')v='dashboard';if(!canManageLicense()&&v==='license')v='dashboard';view=v;search='';document.querySelector('#sidebar').classList.remove('open');render();}
   const formField=(label,name,val='',type='text',extra='')=>`<div class="form-field"><label for="f-${name}">${label}</label><input id="f-${name}" name="${name}" type="${type}" value="${safe(val)}" ${extra}></div>`;
   function showModal(title,body,submitLabel='Speichern',data={}){modalMode=data;modalRoot.innerHTML=`<div class="modal-backdrop" data-action="backdrop-close"><div class="modal" role="dialog" aria-modal="true"><div class="modal-head"><h2>${title}</h2><button class="modal-close" data-action="close-modal" aria-label="Schließen">×</button></div><form id="entity-form"><div class="modal-body">${body}</div><div class="modal-footer"><button type="button" class="btn" data-action="close-modal">Abbrechen</button><button type="submit" class="btn btn-primary">${submitLabel}</button></div></form></div></div>`;const first=modalRoot.querySelector('input,select');if(first)first.focus();}
   function closeModal(){modalRoot.innerHTML='';modalMode=null;}
@@ -716,7 +771,43 @@
     }
     case'employee-matrix':{const e=employeeBy(idv);if(e)showInfoModal(`Monatsmatrix · ${fullName(e)}`,personalMatrixHTML(e),true);break;}case'add-shift-model':{const box=document.querySelector('#shift-models');if(box){box.insertAdjacentHTML('beforeend',shiftModelRow({label:'Weiterer Dienst',start:'14:00',end:'22:00',need:1}));}break;}case'remove-logo':{const inp=document.querySelector('#company-form [name="logoDataUrl"]');if(inp)inp.value='';const prev=document.querySelector('#logo-preview');if(prev){prev.src='';prev.style.display='none';}const ph=document.querySelector('.logo-placeholder');if(ph)ph.style.display='';toast('Logo wird beim Speichern entfernt.');break;}case'add-temp-assignment':{const box=document.querySelector('#temp-assignments');if(box){box.insertAdjacentHTML('beforeend',tempAssignmentRow({siteId:state.sites[0]?.id,from:ymd(today),to:ymd(new Date(today.getFullYear(),today.getMonth(),today.getDate()+13))}));}break;}case'remove-temp-assignment':{const row=el.closest('[data-temp-assignment]');if(row)row.remove();break;}case'remove-shift-model':{const row=el.closest('[data-shift-model]');if(row)row.remove();break;}case'new-request':requestForm();break;case'request-approve':approveRequest(idv);break;case'request-reject':rejectRequest(idv);break;case'request-withdraw':{const r=(state.requests||[]).find(x=>x.id===idv);if(r&&r.status==='offen'){state.requests=state.requests.filter(x=>x.id!==idv);save();render();toast('Antrag zurückgezogen.');}break;}case'new-absence':absenceForm({date:el.dataset.date||ymd(today)});break;case'edit-absence':{const a=state.absences.find(x=>x.id===idv);if(a)absenceForm(a);break;}case'delete-absence':{const a=state.absences.find(x=>x.id===idv);if(!a)break;const g=absenceGroupOf(a);const label=absenceRangeLabel({from:g[0].date,to:g[g.length-1].date,days:g.length});if(confirm(`Abwesenheit ${label} (${g.length} Tag${g.length>1?'e':''}) löschen?`)){const ids=new Set(g.map(x=>x.id));state.absences=state.absences.filter(x=>!ids.has(x.id));save();closeModal();render();toast('Abwesenheit gelöscht.');}break;}case'new-user':userForm();break;case'new-coverage':coverageForm();break;case'delete-coverage':{const c=(state.coverages||[]).find(x=>x.id===idv);if(c&&confirm(`Vertretung für ${siteLabel(c.siteId)} löschen?`)){state.coverages=state.coverages.filter(x=>x.id!==idv);save();render();toast('Vertretung gelöscht.');}break;}case'edit-user':{const u=(state.users||[]).find(x=>x.id===idv);if(u)userForm(u);break;}case'new-employee':employeeForm();break;case'edit-employee':{const e=state.employees.find(x=>x.id===idv);if(e)employeeForm(e);break;}case'new-customer':customerForm();break;case'edit-customer':{const c=state.customers.find(x=>x.id===idv);if(c)customerForm(c);break;}case'new-site':if(!state.customers.length){toast('Lege zuerst einen Kunden an.',true);navigate('sites');siteTab='customers';render();break;}siteForm();break;case'edit-site':{const s=state.sites.find(x=>x.id===idv);if(s)siteForm(s);break;}case'prev-month':month=new Date(month.getFullYear(),month.getMonth()-1,1);render();break;case'next-month':month=new Date(month.getFullYear(),month.getMonth()+1,1);render();break;case'this-month':month=new Date(today.getFullYear(),today.getMonth(),1);render();break;case'export-shifts':exportShifts();break;case'print-matrix':document.body.classList.add('print-matrix');window.addEventListener('afterprint',()=>document.body.classList.remove('print-matrix'),{once:true});window.print();break;case'export-employees':csvExport([['Personalnummer','Vorname','Nachname','Funktion','Telefon','E-Mail','Status','Monatsstunden','Qualifikationen','Objekte'],...scopedEmployees().map(e=>[e.number,e.first,e.last,e.role,e.phone,e.email,e.status,e.hours,e.qual,(e.sites||[]).map(siteLabel).join(', ')])],'mitarbeiter.csv');break;case'export-report':csvExport([['Mitarbeiter','Planstunden','Vertragliche Stunden','Abweichung'],...scopedEmployees().map(e=>{const h=state.shifts.filter(s=>s.employeeId===e.id&&dateObj(s.date).getMonth()===month.getMonth()&&dateObj(s.date).getFullYear()===month.getFullYear()&&(currentRole()!=='site_lead'||scopedSiteIds().includes(s.siteId))).reduce((a,s)=>a+shiftDuration(s)/60,0);return [fullName(e),h,e.hours,h-e.hours]})],`stundenbericht-${month.getFullYear()}-${String(month.getMonth()+1).padStart(2,'0')}.csv`);break;case'close-modal':closeModal();break;case'send-all-matrices':openSendMatrices('all');break;case'send-selected-matrices':openSendMatrices('selected');break;case'confirm-send-matrices':sendMatrices(el);break;case'test-server-mail':testServerMail();break;case'clear-smtp-pass':{const f=document.querySelector('#server-form');if(!f)break;if(!confirm('Gespeichertes SMTP-Passwort wirklich löschen?'))break;f.clearSmtpPass.value='1';f.smtpPass.value='';saveServerSettingsForm(f);break;}case'clear-highlights':{if(confirm('Alle gelben Markierungen im Dienstplan entfernen? Das Änderungsprotokoll bleibt erhalten.')){state.highlightsClearedAt=new Date().toISOString();save();render();toast('Markierungen entfernt.');}break;}case'toggle-change-highlight':{const c=(state.changeLog||[]).find(x=>x.id===idv);if(!c)break;c.dismissed=!c.dismissed;save();render();toast(c.dismissed?'Markierung entfernt.':'Markierung wieder angezeigt.');break;}case'ack-changes':{const emp=linkedEmployee();if(!emp)break;(state.changeSeen=state.changeSeen||{})[emp.id]=new Date().toISOString();save();render();toast('Änderungen als gesehen markiert.');break;}case'load-archives':loadServerArchives();break;case'open-settings':if(!canManageCompany()){toast('Einstellungen sind Geschäftsführung und Administrator vorbehalten.',true);break;}view='settings';search='';render();window.scrollTo({top:0,behavior:'instant'});break;case'open-legal':legalReturn=view==='legal'?(legalReturn||'dashboard'):view;legalDoc=el.dataset.doc||'impressum-hersteller';view='legal';search='';render();window.scrollTo({top:0,behavior:'instant'});break;case'legal-doc':legalDoc=el.dataset.doc||legalDoc;render();window.scrollTo({top:0,behavior:'instant'});break;case'legal-back':view=legalReturn||'dashboard';render();window.scrollTo({top:0,behavior:'instant'});break;case'print-legal':document.body.classList.add('print-legal');window.addEventListener('afterprint',()=>document.body.classList.remove('print-legal'),{once:true});window.print();break;case'delete-shift':{const sh=state.shifts.find(x=>x.id===idv);if(!sh)break;const reason=prompt('Grund für die Löschung:');if(reason===null)break;if(confirm('Diese Schicht wirklich löschen?')){state.shifts=state.shifts.filter(x=>x.id!==idv);logChange({employeeId:sh.employeeId||null,siteId:sh.siteId,date:sh.date,shiftId:sh.id,action:'gelöscht',detail:`${sh.label||'Dienst'} ${sh.start}–${sh.end} gelöscht`,reason:(reason||'').trim()||'Ohne Angabe'});save();closeModal();render();toast('Schicht gelöscht.');}break;}case'show-sites-tab':siteTab=el.dataset.tab;render();break;case'guide-btn':showInfoModal('Disposition – Kurzleitfaden','<div class="alert-text"><b>1. Stammdaten:</b> Kunden und Objekte mit ihren Stammdiensten (Schichtmodellen) anlegen – daraus ergibt sich die Sollbesetzung.<br><br><b>2. Personal:</b> Mitarbeiter erfassen und den passenden Objekten zuordnen. Qualifikationen werden als Angaben geführt und derzeit nicht automatisch gegen Nachweise geprüft.<br><br><b>3. Dienstplanung:</b> Im Monatsplan eine Zelle oder „Dienst anlegen“ wählen. Beim Speichern werden Überschneidungen und eingetragene Abwesenheiten serverseitig geprüft.<br><br><b>4. Berichte:</b> CSV-Exporte enthalten die freigegebenen Planungsdaten des aktuellen Objektbereichs.</div>');break;case'notification-btn':{const a=alerts();showInfoModal('Disposition-Hinweise',a.length?a.map(x=>`<div class="alert-row"><span class="alert-mark ${x.type}">${x.icon}</span><div class="alert-text">${x.text}</div><span class="alert-age">${safe(x.age)}</span></div>`).join(''):'<p class="subheading">Keine offenen Hinweise.</p>');break;}}}
   document.addEventListener('click',e=>{const nav=e.target.closest('[data-nav],.nav-item');if(nav){navigate(nav.dataset.nav||nav.dataset.view);return;}const target=e.target.closest('[data-action]');if(!target)return;if(target.dataset.action==='backdrop-close'&&e.target!==target)return;action(target);});
-  document.addEventListener('submit',e=>{if(e.target.id==='entity-form'){e.preventDefault();submitForm(e.target);}else if(e.target.id==='server-form'){e.preventDefault();saveServerSettingsForm(e.target);}else if(e.target.id==='company-form'){e.preventDefault();const v=Object.fromEntries(new FormData(e.target).entries());v.emailEnabled=e.target.elements.emailEnabled?.checked?'1':'';state.company={...(state.company||{}),...v,emailEnabled:!!v.emailEnabled};save();render();toast('Unternehmensdaten gespeichert.');}});
+  document.addEventListener('submit',async e=>{
+    if(e.target.id==='entity-form'){e.preventDefault();submitForm(e.target);}
+    else if(e.target.id==='server-form'){e.preventDefault();saveServerSettingsForm(e.target);}
+    else if(e.target.id==='company-form'){e.preventDefault();const v=Object.fromEntries(new FormData(e.target).entries());v.emailEnabled=e.target.elements.emailEnabled?.checked?'1':'';state.company={...(state.company||{}),...v,emailEnabled:!!v.emailEnabled};save();render();toast('Unternehmensdaten gespeichert.');}
+    else if(e.target.id==='license-activate-form'){
+      e.preventDefault();
+      const text=e.target.elements.artifact?.value||'';
+      let artifact;
+      try{artifact=JSON.parse(text);}catch(_){toast('Lizenzartefakt ist kein gültiges JSON.',true);return;}
+      try{
+        const res=await fetch('/api/license/activate',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({artifact})});
+        const data=await res.json().catch(()=>({}));
+        if(!res.ok)throw new Error(data.error||'Lizenzaktivierung fehlgeschlagen');
+        state.license={...data.license,installationId:data.installationId};
+        render();
+        toast('Lizenz wurde lokal signaturgeprüft und aktiviert.');
+      }catch(err){toast(err.message||'Lizenzaktivierung fehlgeschlagen.',true);}
+    }
+  });
+  document.addEventListener('change',e=>{
+    if(e.target.id==='license-artifact-file'&&e.target.files?.[0]){
+      const reader=new FileReader();
+      reader.onload=()=>{const textarea=document.querySelector('#license-artifact-json');if(textarea)textarea.value=String(reader.result||'');};
+      reader.readAsText(e.target.files[0],'utf-8');
+    }
+  });
+  document.addEventListener('click',async e=>{
+    if(!e.target.closest('[data-action="refresh-license-status"]'))return;
+    try{
+      const res=await fetch('/api/license/status');
+      const data=await res.json().catch(()=>({}));
+      if(!res.ok)throw new Error(data.error||'Lizenzstatus konnte nicht geprüft werden');
+      state.license={...data.license,installationId:data.installationId};
+      render();
+      toast('Lizenzstatus aktualisiert.');
+    }catch(err){toast(err.message||'Lizenzstatus konnte nicht geprüft werden.',true);}
+  });
   document.addEventListener('input',e=>{if(e.target.id==='employee-search'||e.target.id==='schedule-search'||e.target.id==='site-search'||e.target.id==='user-search'){search=e.target.value;const pos=e.target.selectionStart;render();const next=document.querySelector(`#${e.target.id}`);next?.focus();next?.setSelectionRange(pos,pos);}});
   document.addEventListener('change',e=>{
     if(e.target.id==='logo-file'){
