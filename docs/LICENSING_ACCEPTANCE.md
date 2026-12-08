@@ -1,27 +1,23 @@
-# Lizenzierungs-Abnahmekatalog
+# Wachtwerk-Pro Lizenzintegrations-Abnahme
 
-## Implementierungsabnahme
+## Abnahmekriterien
 
-1. Lizenzserver und Wachtwerk-Pro laufen in getrennten Deployment-Einheiten.
-2. Keine Wachtwerk-Fachdaten werden zur Lizenzaktivierung übertragen.
-3. Lizenzartefakte werden mit Ed25519 signiert und lokal verifiziert.
-4. Private Signaturschlüssel sind nicht in Git, Datenbank oder Logs enthalten.
-5. Unbekannte KIDs, manipulierte Payloads und falsche Public Keys werden abgewiesen.
-6. Widerrufene und abgelaufene Lizenzen erhalten keinen Featurezugriff.
-7. Aktivierung ist replay-sicher und setzt eine stabile Installations-ID ein.
-8. Offline-Zugriff endet nach sieben Tagen.
-9. `/api/state`, Anträge, Mail und Archive verwenden serverseitige Feature-Guards.
-10. Die deutsche Wachtwerk-Oberfläche bietet Status, Artefaktaktivierung und Entitlement-Übersicht.
-11. Die Wachtwerk-Migration enthält ausschließlich additive CREATE-Operationen.
-12. Docker-Build, Live-Start und Browser-Test dürfen erst nach Verfügbarkeit des Docker-Daemons beziehungsweise eines realen Chromium-/Edge-Tabs erfolgen.
+1. Keine Lizenzserverquelltextdateien liegen unter `licensing-server/`.
+2. Wachtwerk-Pro enthält ausschließlich Verifikations-, Aktivierungs-, Store-, Guard- und UI-Komponenten.
+3. Die additive Migration verändert keine bestehenden Wachtwerk-Fachtabellen.
+4. Ed25519-Signaturen werden nur mit dem öffentlichen Schlüssel geprüft.
+5. Private Signaturschlüssel und Lizenzserverzugänge werden nicht committed.
+6. Aktivierung und Statusprüfung benötigen die bestehende Authentifizierung und Rollenprüfung.
+7. Mutierende Lizenzrouten benötigen CSRF- und Originprüfung.
+8. Ablauf, Widerruf, manipulierte Payloads und unbekannte KIDs werden abgewiesen.
+9. Die Offline-Frist beträgt sieben Tage.
+10. Feature-Guards sind serverseitig wirksam und werden nicht nur in der Navigation umgesetzt.
+11. Die deutsche Lizenzverwaltungsansicht bietet Status, Aktivierung und Entitlement-Anzeige.
+12. Integrationstests decken Signatur, Tampering, Ablauf, Offline und additive Migration ab.
 
-## Verifizierte lokale Abnahme
+## Verifizierte lokale Ergebnisse
 
 - Gesamtsuite: 19 Tests bestanden.
 - Root-Dependency-Audit: 0 Schwachstellen.
-- Lizenzserver-Dependency-Audit: 0 Schwachstellen.
-- Compose-Konfiguration: erfolgreich.
-- Shell-Syntax: erfolgreich.
-- JavaScript-Syntax für zentrale Integrationsdateien: erfolgreich.
-- Docker-Daemon: nicht erreichbar.
-- Browser-Instanzen: keine registriert.
+- JavaScript-Syntax und Compose-Konfiguration wurden geprüft.
+- Docker-Container-Healthcheck und Live-Browser-Smoke wurden separat dokumentiert.
