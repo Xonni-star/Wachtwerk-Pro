@@ -106,3 +106,13 @@ test('Wachtwerk license migration is additive and contains no destructive SQL', 
     assert.match(sql, new RegExp(`CREATE TABLE IF NOT EXISTS ${table}`, 'i'));
   }
 });
+
+test('external license activation allows an absent optional activation token', () => {
+  const serverPath = path.join(__dirname, '..', 'server', 'index.js');
+  const source = fs.readFileSync(serverPath, 'utf8');
+  assert.match(source, /LICENSE_SERVER_URL\s*=\s*String\(process\.env\.LICENSE_SERVER_URL/);
+  assert.match(source, /if\s+\(LICENSE_SERVER_ACTIVATION_TOKEN\)\s*\{/);
+  assert.match(source, /headers\.Authorization\s*=\s*`Bearer \$\{LICENSE_SERVER_ACTIVATION_TOKEN\}`/);
+  assert.doesNotMatch(source, /Lizenzserver-Token fehlt/);
+  assert.doesNotMatch(source, /!LICENSE_SERVER_URL\s*\|\|\s*!LICENSE_SERVER_ACTIVATION_TOKEN/);
+});
