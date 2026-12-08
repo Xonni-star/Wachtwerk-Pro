@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101c2c"><title>Wachtwerk · Einsatzsteuerung</title>
-  <link rel="icon" href="favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="app.css?v=4">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="app.css?v=5">
 </head>
 <body>
   <div class="app-shell">
@@ -16,6 +16,7 @@
         <button class="nav-item nav-staff-only" data-view="schedule"><span>▤</span> Dienstplanung <i class="nav-badge" id="open-count">0</i></button>
         <div class="nav-caption">MEIN BEREICH</div>
         <button class="nav-item nav-employee-only" data-view="me"><span>♙</span> Mein Dienstplan</button>
+        <button class="nav-item nav-employee-only" data-view="time-tracking"><span>◷</span> Meine Zeiterfassung</button>
         <div class="nav-caption nav-staff-only">VERWALTUNG</div>
         <button class="nav-item nav-staff-only" data-view="employees"><span>♙</span> Mitarbeiter</button>
         <button class="nav-item nav-staff-only" data-view="sites"><span>⌂</span> Kunden & Objekte</button>
@@ -23,6 +24,7 @@
         <button class="nav-item nav-staff-only" data-view="settings"><span>⚙</span> Einstellungen</button>
         <button class="nav-item nav-staff-only nav-license-only" data-view="license"><span>▣</span> Lizenz</button>
         <button class="nav-item nav-staff-only" data-view="absences"><span>▦</span> Abwesenheiten</button>
+        <button class="nav-item nav-staff-only" data-view="time-tracking"><span>◷</span> Zeiterfassung</button>
         <div class="nav-caption">AUSWERTUNG</div>
         <button class="nav-item nav-staff-only" data-view="reports"><span>▥</span> Berichte</button>
       </nav>
@@ -44,6 +46,6 @@
   </div>
   <div id="modal-root"></div><div id="toast-root" aria-live="polite"></div>
   <script src="legal-content.js?v=6"></script>
-  <script src="main-app.js?v=10"></script>
+  <script src="main-app.js?v=11"></script>
 </body>
 </html>

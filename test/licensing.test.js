@@ -22,7 +22,8 @@ function createArtifact(privateKey) {
     offlineGraceDays: 7,
     entitlements: {
       scheduling: { enabled: true, limitValue: null },
-      mail: { enabled: true, limitValue: null }
+      mail: { enabled: true, limitValue: null },
+      time_tracking: { enabled: true, limitValue: null }
     }
   };
   const signature = crypto.sign(null, Buffer.from(canonicalStringify(payload), 'utf8'), privateKey);
@@ -52,6 +53,7 @@ test('Wachtwerk license verifier accepts a valid signed artifact', () => {
   });
   assert.equal(state.status, 'active');
   assert.equal(hasFeature(state, 'mail'), true);
+  assert.equal(hasFeature(state, 'time_tracking'), true);
   assert.equal(hasFeature(state, 'archives'), false);
 });
 
