@@ -276,7 +276,7 @@ function createTimeTrackingRouter(options) {
     settingsSecret
   } = options;
   const router = express.Router();
-  const licensedRead = [requireSession(true), requireLicenseFeature('time_tracking', pool, publicKeyPem)];
+  const licensedRead = [requireSession(true)];
   const licensedMutation = [requireSession(true), requireCsrf, requireSameOrigin, requireLicenseFeature('time_tracking', pool, publicKeyPem)];
 
   router.get('/bootstrap', requireSession(true), async (req, res, next) => {
@@ -777,7 +777,7 @@ function createTimeTrackingRouter(options) {
     );
   }
 
-  router.get('/terminal/status', licensedTerminal, async (req, res, next) => {
+  router.get('/terminal/status', async (req, res, next) => {
     try {
       const deviceId = safeText(req.get('x-device-id'), 100);
       const deviceToken = safeText(req.get('x-device-token'), 200);

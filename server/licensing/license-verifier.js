@@ -23,6 +23,14 @@ function verifyLicenseArtifact(artifact, publicKeyPem, expectedKid = null) {
   if (!artifact || typeof artifact !== 'object') return { valid: false, reason: 'invalid_artifact' };
   if (artifact.alg !== 'Ed25519') return { valid: false, reason: 'unsupported_algorithm' };
   if (!artifact.payload || typeof artifact.payload !== 'object') return { valid: false, reason: 'invalid_payload' };
+  if (!artifact.payload.licenseId) return { valid: false, reason: 'invalid_payload' };
+  if (artifact.payload.product && String(artifact.payload.product).toLowerCase() !== 'wachtwerk-pro') {
+    return { valid: false, reason: 'wrong_product' };
+  }
+  if (artifact.payload.expiresAt) {
+    const expiresAt = new Date(artifact.payload.expiresAt);
+    if (!Number.isFinite(expiresAt.getTime())) return { valid: false, reason: 'invalid_expiry' };
+  }
   if (expectedKid && artifact.kid !== expectedKid) return { valid: false, reason: 'unknown_kid' };
   const pem = normalizePublicKeyPem(publicKeyPem);
   if (!pem) return { valid: false, reason: 'public_key_missing' };
@@ -69,6 +77,9 @@ function evaluateLicenseState(row, publicKeyPem, options = {}) {
   if (String(verification.payload.licenseId) !== String(row.license_id)) {
     return { status: 'invalid', entitled: false, entitlements: {}, reason: 'license_id_mismatch' };
   }
+  if (verification.payload.product && String(verification.payload.product).toLowerCase() !== 'wachtwerk-pro') {
+    return { status: 'invalid', entitled: false, entitlements: {}, reason: 'wrong_product' };
+  }
 
   const expiresAt = verification.payload.expiresAt ? new Date(verification.payload.expiresAt) : null;
   if (expiresAt && (!Number.isFinite(expiresAt.getTime()) || expiresAt <= now)) {
@@ -85,15 +96,20 @@ function evaluateLicenseState(row, publicKeyPem, options = {}) {
     ? verification.payload.entitlements
     : (row.entitlements || {});
   const lastVerified = row.last_verified_at ? new Date(row.last_verified_at) : null;
+  const configuredGraceDays = Number(verification.payload.offlineGraceDays);
+  const graceDays = Number.isFinite(configuredGraceDays)
+    ? Math.min(30, Math.max(0, configuredGraceDays))
+    : 7;
   if (lastVerified && Number.isFinite(lastVerified.getTime())) {
-    const graceMs = 7 * 24 * 60 * 60 * 1000;
+    const graceMs = graceDays * 24 * 60 * 60 * 1000;
     if (now - lastVerified > graceMs) {
       return {
         status: 'offline_expired',
         entitled: false,
         entitlements: {},
         reason: 'offline_grace_expired',
-        expiresAt: expiresAt ? expiresAt.toISOString() : null
+        expiresAt: expiresAt ? expiresAt.toISOString() : null,
+        offlineGraceDays: graceDays
       };
     }
   }
@@ -105,7 +121,7 @@ function evaluateLicenseState(row, publicKeyPem, options = {}) {
     entitlements,
     reason: 'signed_license_valid',
     expiresAt: expiresAt ? expiresAt.toISOString() : null,
-    offlineGraceDays: 7,
+    offlineGraceDays: graceDays,
     lastVerifiedAt: lastVerified ? lastVerified.toISOString() : null
   };
 }
@@ -115,10 +131,15 @@ function hasFeature(state, feature) {
   return Boolean(state?.entitled && value && value.enabled);
 }
 
+function canManageLicense(role) {
+  return ['management', 'admin'].includes(String(role || ''));
+}
+
 module.exports = {
   canonicalStringify,
   normalizePublicKeyPem,
   verifyLicenseArtifact,
   evaluateLicenseState,
-  hasFeature
+  hasFeature,
+  canManageLicense
 };
