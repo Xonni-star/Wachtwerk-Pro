@@ -19,6 +19,7 @@ Die nachfolgenden Punkte beschreiben den tatsächlichen Code-Stand und ersetzen 
 - Serverevents verlangen ein freigeschaltetes Gerätetoken. Browser-/Clientdaten erzeugen keine manuellen Mitarbeiterbuchungen.
 - Zeitkonten, Soll-/Ist-Summen, Korrekturwirksamkeit und Live-Dashboard sind serverseitig bzw. in der Browseransicht angebunden.
 - Realer Hardware- bzw. NFC-Geräteerfolg wurde nicht behauptet. Der Emulator-/Hardwaretest ist als Instrumentierung dokumentiert.
+- Ein Samsung-Gerät `SM-S901B` wurde über ADB als Android-16-Gerät erkannt. Das Paket `com.wachtwerk.timetracking` 1.0.0 ist installiert und wurde gestartet.
 - Die Node-Suite enthält Zeiterfassungs-State-, Fingerprint-, Shift-, Secret- und Migrationstests.
 - Die live PostgreSQL-Migration, Docker-App, Produktions-Override, TOTP-Sitzung und Lizenzguard wurden lokal verifiziert.
 

@@ -3,6 +3,10 @@
 Dienstplanung für Sicherheitsdienste: Mitarbeiter, Objekte, Schichtmodelle,
 Abwesenheiten, PDF-Matrizen und E-Mail-Versand.
 
+Das lizenzpflichtige Zeiterfassungsmodul ergänzt serverbestätigte Kommen-, Pause-,
+Gehen-, Korrektur-, Geräte-, NFC- und Auswertungsdaten. Die Dienstplanung bleibt
+die Quelle für Soll-/Schichtzeiten; die Zeiterfassung führt getrennt die Ist-Zeit.
+
 - Node 22 + Express 5
 - PostgreSQL 16
 - Lokale Konten mit scrypt-Passworthashes und Pflicht-TOTP
@@ -11,6 +15,8 @@ Abwesenheiten, PDF-Matrizen und E-Mail-Versand.
 - PDF-Erzeugung und SMTP-Versand serverseitig
 - Docker Compose mit App, PostgreSQL, Mailpit (Test) und Caddy/TLS
 - Domain und SMTP werden **in der App** eingetragen, nicht in `.env`
+- Lizenzpfad `time_tracking` mit Geräten, Standard-/Sicheren-NFC-Tags,
+  Offline-Sync und serverseitigem Zustandsautomat
 
 ---
 
@@ -182,6 +188,35 @@ curl -fsS https://deine-domain.de/api/health
 
 ---
 
+## Android-Zeiterfassung
+
+Das native Projekt liegt in `android/`. Voraussetzungen sind JDK 17,
+Android-SDK 35 und Gradle.
+
+```sh
+cd android
+./gradlew assembleDebug
+./gradlew testDebugUnitTest
+```
+
+Das Debug-APK wird unter
+`android/app/build/outputs/apk/debug/app-debug.apk` erzeugt.
+
+Vor der Nutzung werden Server-URL, Anmeldung, TOTP, Geräte-ID und
+Gerätesekret in der App hinterlegt. Standard-NFC-Tags bleiben offline
+synchronisierbar, sichere Tags benötigen eine serverseitige Challenge.
+
+Tatsächlicher Nachweis:
+
+- APK ist als Android-Debug-APK v2-signiert.
+- APK-Version: `1.0.0`, `versionCode=1`, Paket `com.wachtwerk.timetracking`.
+- Ein Samsung-Gerät `SM-S901B` mit Android 16 wurde über ADB gesehen.
+- Das Paket ist auf dem Gerät installiert und wurde gestartet.
+- Das Gerät meldet NFC-Features, aber es wurde kein reales NFC-Tag gelesen.
+- Eine reale Hardware-/End-to-End-Buchung ist noch offen.
+
+---
+
 ## Nützliche Befehle
 
 ```sh
@@ -203,6 +238,20 @@ docker compose --profile test up -d --build
 ## Dokumentation
 
 - `docs/PRODUCTION.md` – Go-Live-Checkliste, Sicherheit, DSGVO, Betrieb
+- `docs/TIME_TRACKING_ARCHITECTURE.md` – Gesamtarchitektur
+- `docs/TIME_TRACKING_DATABASE.md` – Migrationen und Datenmodell
+- `docs/TIME_TRACKING_API.md` – Zeiterfassungs-Endpunkte
+- `docs/TIME_TRACKING_ROLES.md` – Rollen und Objektbereich
+- `docs/TIME_TRACKING_LICENSE.md` – Lizenzentitlement `time_tracking`
+- `docs/TIME_TRACKING_DEVICES.md` – Gerätefreischaltung
+- `docs/TIME_TRACKING_NFC.md` – Standard- und sichere NFC-Tags
+- `docs/TIME_TRACKING_NFC_SECURITY.md` – NFC-Sicherheitsgrenzen
+- `docs/TIME_TRACKING_ANDROID.md` – Android-App, Build und ADB-Nachweis
+- `docs/TIME_TRACKING_ADMIN.md` – Administration
+- `docs/TIME_TRACKING_INSTALLATION.md` – Installation
+- `docs/TIME_TRACKING_TEST_REPORT.md` – tatsächlicher Abschlussbericht
+- `docs/TIME_TRACKING_PRODUCTION.md` – Produktionsstatus
+- `docs/TIME_TRACKING_BACKUP_RESTORE.md` – Backup und Restore
 - `.env.production.example` – Vorlage für die Produktionsumgebung
 
 ---

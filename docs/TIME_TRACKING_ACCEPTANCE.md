@@ -37,6 +37,10 @@
 - Android Gradle-Wrapper erfolgreich; Debug-APK wurde gebaut.
 - Android-JVM-Unittest `TagIdentityTest`: erfolgreich.
 - Android-APK-Build mit EncryptedSharedPreferences und Offline-Sync-Queue erfolgreich.
+- APK-Signatur mit Android Debug Key und APK-Schema v2 verifiziert.
+- Samsung `SM-S901B`, Android 16, über echte ADB-Geräteeinbindung gesehen.
+- Paket `com.wachtwerk.timetracking` Version `1.0.0` auf dem Gerät installiert und Prozess gestartet.
+- Android-Screenshot `docs/screenshots/TIME_TRACKING_ANDROID_HOME.png` aus dem echten Gerät erfasst.
 - CycloneDX-SBOM für die npm-Produktionstree erzeugt: `docs/TIME_TRACKING_SBOM.cdx.json`.
 - Serverbuchungen benötigen Geräte-ID und gültiges Gerätesekret; kein Browser-/Client-Fallback für manuelle Mitarbeiterbuchungen.
 - Soll-/Ist-Zusammenfassung und Zeitkonten sind serverseitig implementiert.
