@@ -22,6 +22,7 @@ const {
   markLicenseVerified
 } = require('./licensing/license-store');
 const { requireLicenseFeature } = require('./licensing/license-middleware');
+const { createTimeTrackingRouter } = require('./time-tracking/time-tracking-router');
 
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -600,6 +601,16 @@ app.get('/api/archives', requireSession(true), requireLicenseFeature('archives',
     res.json({ siteId, month, versions: rows.map(r => ({ version: r.version, siteId: r.site_id, siteName: r.site_name, month: r.month, monthLabel: r.month_label, createdAt: r.created_at, createdBy: r.created_by, recipients: r.recipients, shiftCount: r.shift_count, storage: 'server' })) });
   } catch (err) { next(err); }
 });
+
+app.use('/api/time-tracking', createTimeTrackingRouter({
+  pool,
+  requireSession,
+  requireCsrf,
+  requireSameOrigin,
+  requireLicenseFeature,
+  publicKeyPem: LICENSE_PUBLIC_KEY_PEM,
+  settingsSecret: process.env.SETTINGS_SECRET
+}));
 
 app.use(express.static(PUBLIC_DIR, { dotfiles: 'deny', index: 'index.html', maxAge: 0, etag: true, setHeaders: (res, filePath) => { if (/\.(html|js|css)$/.test(filePath)) res.setHeader('Cache-Control', 'no-store'); } }));
 app.get(/.*/, (_req, res) => res.sendFile(path.join(PUBLIC_DIR, 'index.html')));

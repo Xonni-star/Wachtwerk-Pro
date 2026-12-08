@@ -2,7 +2,7 @@
   'use strict';
   const today = new Date();
   const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-  let state={employees:[],customers:[],sites:[],shifts:[],absences:[],requests:[],coverages:[],changeLog:[],changeSeen:{},scheduleArchives:[],company:{},users:[],license:{status:'unconfigured'}}, view='dashboard', search='', month=new Date(today.getFullYear(),today.getMonth(),1), selectedSiteIds=[], employeeFilter='all', modalMode=null, legalDoc='impressum-hersteller', legalReturn='dashboard', appVersion=0, csrfToken='', saveTimer=null;
+  let state={employees:[],customers:[],sites:[],shifts:[],absences:[],requests:[],coverages:[],changeLog:[],changeSeen:{},scheduleArchives:[],company:{},users:[],license:{status:'unconfigured'},timeTracking:{devices:[],tags:[],events:[],corrections:[]}}, view='dashboard', search='', month=new Date(today.getFullYear(),today.getMonth(),1), selectedSiteIds=[], employeeFilter='all', modalMode=null, legalDoc='impressum-hersteller', legalReturn='dashboard', appVersion=0, csrfToken='', saveTimer=null;
   const currentUser=()=> (state.users||[]).find(u=>u.id===state.activeUserId)||(state.users||[])[0]||{id:'',name:'',email:'',role:'employee'};
   const currentRole=()=>currentUser().role;
   const isEmployee=()=>currentRole()==='employee';
@@ -365,6 +365,80 @@
     <article class="panel legal-doc">${doc}</article>
     <p class="legal-footnote">Wachtwerk · Stand 1. Dezember 2026</p>`;
   }
+  async function refreshTimeTracking(){
+    try{
+      const res=await fetch('/api/time-tracking/bootstrap');
+      if(!res.ok)return;
+      const data=await res.json();
+      state.timeTracking=data;
+      const dashboardRes=await fetch('/api/time-tracking/reports/dashboard');
+      if(dashboardRes.ok)state.timeTracking.dashboard=await dashboardRes.json();
+      const accountRes=await fetch('/api/time-tracking/time-accounts');
+      if(accountRes.ok)state.timeTracking.accounts=(await accountRes.json()).accounts||[];
+    }catch(_){}
+  }
+  function timeTracking(){
+    const tt=state.timeTracking||{devices:[],tags:[],events:[],corrections:[],license:{}};
+    const licenseState=tt.license||state.license||{status:'unconfigured'};
+    const entitled=Boolean(licenseState.entitled&&licenseState.entitlements?.time_tracking?.enabled);
+    const staff=!isEmployee();
+    const eventRows=(tt.events||[]).map(e=>{
+      const emp=employeeBy(e.employee_id);
+      const site=siteBy(e.site_id);
+      return `<tr><td>${fmtChangeTime(e.server_time)}</td><td>${emp?safe(fullName(emp)):safe(e.employee_id)}</td><td>${safe(site?.name||e.site_id)}</td><td>${safe(e.event_type)}</td><td>${pill(e.state_after,e.status==='accepted'?'green':'gray')}</td><td>${safe(e.device_id)}</td></tr>`;
+    }).join('');
+    const correctionRows=(tt.corrections||[]).map(c=>{
+      const empEvent=(tt.events||[]).find(e=>e.id===c.event_id);
+      const emp=empEvent?employeeBy(empEvent.employee_id):null;
+      return `<tr><td>${fmtChangeTime(c.created_at)}</td><td>${emp?safe(fullName(emp)):safe(c.requested_by)}</td><td>${safe(c.reason)}</td><td>${fmtChangeTime(c.requested_time)}</td><td>${pill(c.status,c.status==='approved'?'green':c.status==='rejected'?'red':'orange')}</td><td>${c.status==='pending'&&staff&&['management','admin','dispatcher','site_lead'].includes(currentRole())?`<button class="btn btn-sm" data-action="approve-time-correction" data-id="${c.id}">Freigeben</button><button class="btn btn-sm" data-action="reject-time-correction" data-id="${c.id}">Ablehnen</button>`:'—'}</td></tr>`;
+    }).join('');
+    const deviceRows=(tt.devices||[]).map(d=>`<tr><td>${safe(d.name)}</td><td>${safe(d.id)}</td><td>${safe(siteLabel(d.site_id))}</td><td>${pill(d.status,d.status==='active'?'green':d.status==='suspended'?'orange':'gray')}</td><td>${d.last_seen_at?fmtChangeTime(d.last_seen_at):'—'}</td></tr>`).join('');
+    const tagRows=(tt.tags||[]).map(t=>`<tr><td>${safe(t.id)}</td><td>${t.tag_type==='secure'?pill('Sicherer Tag','blue'):pill('Standard-NFC','orange')}</td><td>${safe(t.label||'—')}</td><td>${safe(t.site_id?siteLabel(t.site_id):'Alle zugeordneten Objekte')}</td><td>${t.employee_id?safe(employeeBy(t.employee_id)?fullName(employeeBy(t.employee_id)):t.employee_id):'Nicht persönlich gebunden'}</td><td>${pill(t.status,t.status==='active'?'green':'gray')}</td></tr>`).join('');
+    const dashboard=tt.dashboard||{};
+    const accountRows=(tt.accounts||[]).map(account=>{
+      const emp=employeeBy(account.employee_id);
+      return `<tr><td>${emp?safe(fullName(emp)):safe(account.employee_id)}</td><td>${safe(account.contract_monthly_minutes||0)} Min.</td><td>${safe(account.overtime_balance_minutes||0)} Min.</td><td>${safe(account.leave_balance_days||0)} Tage</td><td>${account.as_of_date?safe(account.as_of_date):'—'}</td></tr>`;
+    }).join('');
+    const exportActions=`<button class="btn" data-action="export-time-csv">⇩ CSV</button><button class="btn" data-action="export-time-pdf">▣ PDF</button>`;
+    const ownActions=isEmployee()?`<button class="btn btn-primary" data-action="request-time-correction">＋ Zeitkorrektur beantragen</button>${exportActions}`:exportActions;
+    const managementActions=staff&&['management','admin'].includes(currentRole())?'<button class="btn" data-action="new-time-device">＋ Gerät</button><button class="btn" data-action="new-time-tag">＋ NFC-Tag</button><button class="btn" data-action="new-time-account">＋ Zeitkonto</button>':'';
+    return `${pageTitle('ZEITERFASSUNG','Zeiterfassung','Serverbestätigte Kommen-/Gehen-/Pausenbuchungen, Geräte und Korrekturen.',`${managementActions}${ownActions}`)}
+      ${scopeHint()}
+      ${entitled?'':`<div class="validation-box critical"><b>Lizenzmodul time_tracking ist nicht aktiv.</b> Buchungen, Geräte, Tags und Auswertungen werden serverseitig verweigert.</div>`}
+      ${staff?`<div class="grid stats-grid">
+        ${stat('Geräte',(tt.devices||[]).length,(tt.devices||[]).filter(d=>d.status==='active').length+' aktiv','▣','blue')}
+        ${stat('NFC-Tags',(tt.tags||[]).length,(tt.tags||[]).filter(t=>t.status==='active').length+' aktiv','◷','green')}
+        ${stat('Buchungen',(tt.events||[]).length,'Serverbestätigte Ereignisse','◷','orange')}
+        ${stat('Korrekturen',(tt.corrections||[]).filter(c=>c.status==='pending').length,'Offene Anträge','!','red')}
+      </div>`:''}
+      ${staff?`<div class="grid stats-grid">
+        ${stat('Im Dienst',dashboard.checkedIn||0,'Aktiver Komm-/Dienstzustand','◷','green')}
+        ${stat('In Pause',dashboard.onBreak||0,'Serverbestätigte Pause','Ⅱ','orange')}
+        ${stat('Dienst beendet',dashboard.checkedOut||0,'Abgemeldete Mitarbeiter','✓','blue')}
+        ${stat('Live-Korrekturen',dashboard.openCorrections||0,'Noch nicht freigegeben','!','red')}
+      </div>`:''}
+      ${staff&&dashboard.summary?.length?`<section class="panel table-panel"><div class="panel-head"><div><h2>Live Soll-/Ist-Vergleich</h2><p>Serverseitig aggregierte Heute-Buchungen</p></div></div><div class="data-table-wrap"><table><thead><tr><th>MITARBEITER</th><th>DATUM</th><th>SOLL</th><th>IST</th><th>PAUSE</th><th>SALDO</th><th>STATUS</th></tr></thead><tbody>${dashboard.summary.map(s=>`<tr><td>${safe(employeeBy(s.employeeId)?fullName(employeeBy(s.employeeId)):s.employeeId)}</td><td>${safe(s.date)}</td><td>${s.plannedMinutes} Min.</td><td>${s.workedMinutes} Min.</td><td>${s.breakMinutes} Min.</td><td>${s.balanceMinutes} Min.</td><td>${pill(s.status,s.status==='closed'?'green':s.status==='open'?'orange':'gray')}</td></tr>`).join('')}</tbody></table></div></section>`:''}
+      ${staff?`<section class="panel table-panel" style="margin-top:0">
+        <div class="panel-head"><div><h2>Geräte</h2><p>Registrierte NFC-Geräte und Objektzuordnung</p></div></div>
+        <div class="data-table-wrap"><table><thead><tr><th>NAME</th><th>GERÄTE-ID</th><th>OBJEKT</th><th>STATUS</th><th>ZULETZT GESEHEN</th></tr></thead><tbody>${deviceRows||'<tr><td colspan="5"><div class="empty-state">Keine Geräte registriert.</div></td></tr>'}</tbody></table></div>
+      </section>
+      <section class="panel table-panel">
+        <div class="panel-head"><div><h2>NFC-Tags</h2><p>Standard-Tags sind nicht kryptografisch sicher; sichere Tags verwenden Challenges.</p></div></div>
+        <div class="data-table-wrap"><table><thead><tr><th>TAG-ID</th><th>TYP</th><th>BEZEICHNUNG</th><th>OBJEKT</th><th>MITARBEITER</th><th>STATUS</th></tr></thead><tbody>${tagRows||'<tr><td colspan="6"><div class="empty-state">Keine NFC-Tags registriert.</div></td></tr>'}</tbody></table></div>
+      </section>
+      <section class="panel table-panel">
+        <div class="panel-head"><div><h2>Mitarbeiter-Zeitkonten</h2><p>Vertragliche Sollstunden, Überstundensaldo und Urlaubstage</p></div></div>
+        <div class="data-table-wrap"><table><thead><tr><th>MITARBEITER</th><th>MONATSSOLL</th><th>ÜBERSTUNDENSALDO</th><th>URLAUBSTAGE</th><th>STICHTAG</th></tr></thead><tbody>${accountRows||'<tr><td colspan="5"><div class="empty-state">Noch keine Zeitkonten gepflegt.</div></td></tr>'}</tbody></table></div>
+      </section>`:''}
+      <section class="panel table-panel">
+        <div class="panel-head"><div><h2>Buchungsereignisse</h2><p>Serverzeit, Zustandsfolge und Herkunft</p></div><button class="btn btn-sm" data-action="refresh-time-tracking">Aktualisieren</button></div>
+        <div class="data-table-wrap"><table><thead><tr><th>ZEIT</th><th>MITARBEITER</th><th>OBJEKT</th><th>EREIGNIS</th><th>ZUSTAND</th><th>GERÄT</th></tr></thead><tbody>${eventRows||'<tr><td colspan="6"><div class="empty-state">Keine Zeiterfassungsbuchungen vorhanden.</div></td></tr>'}</tbody></table></div>
+      </section>
+      <section class="panel table-panel">
+        <div class="panel-head"><div><h2>Zeitkorrekturen</h2><p>Anträge, Entscheidungen und unveränderte Originalevents</p></div></div>
+        <div class="data-table-wrap"><table><thead><tr><th>ANGELEGT</th><th>MITARBEITER</th><th>GRUND</th><th>ANGEFORDERTE ZEIT</th><th>STATUS</th><th></th></tr></thead><tbody>${correctionRows||'<tr><td colspan="6"><div class="empty-state">Keine Korrekturanträge.</div></td></tr>'}</tbody></table></div>
+      </section>`;
+  }
   function license(){
     const licenseState=state.license||{status:'unconfigured'};
     const statusLabels={
@@ -382,7 +456,8 @@
       reports:'Berichte',
       mail:'E-Mail-Versand',
       archives:'Archiv',
-      settings:'Einstellungen'
+      settings:'Einstellungen',
+      time_tracking:'Zeiterfassung'
     };
     const entitlements=Object.entries(licenseState.entitlements||{})
       .filter(([,value])=>value?.enabled)
@@ -417,8 +492,8 @@
         </article>
       </div>`;
   }
-  const views={dashboard,schedule,employees,users,absences,me,sites,reports,legal,settings,license};
-  const titles={dashboard:'Überblick',schedule:'Dienstplanung',employees:'Mitarbeiter',users:'Benutzer & Rechte',absences:'Abwesenheiten',me:'Mein Dienstplan','sites':'Kunden & Objekte',reports:'Berichte',legal:'Rechtliches',settings:'Einstellungen',license:'Lizenz'};
+  const views={dashboard,schedule,employees,users,absences,me,sites,reports,legal,settings,license,'time-tracking':timeTracking};
+  const titles={dashboard:'Überblick',schedule:'Dienstplanung',employees:'Mitarbeiter',users:'Benutzer & Rechte',absences:'Abwesenheiten',me:'Mein Dienstplan','sites':'Kunden & Objekte',reports:'Berichte',legal:'Rechtliches',settings:'Einstellungen',license:'Lizenz','time-tracking':'Zeiterfassung'};
   function render(){
     if(isEmployee()&&view!=='me'&&view!=='legal')view='me';
     if(!isEmployee()&&view==='me')view='dashboard';
@@ -520,7 +595,80 @@
     showModal(shift.id?'Schicht bearbeiten':'Dienst anlegen',`<div class="form-grid"><div class="form-field"><label for="f-siteId">Objekt *</label><select id="f-siteId" name="siteId" required>${scopedSites().map(s=>`<option value="${s.id}" ${sid===s.id?'selected':''}>${safe(s.name)}</option>`).join('')}</select></div><div class="form-field"><label for="f-model">Stammdienst (Objektakte)</label><select id="f-model"><option value="">— freier / Sonderdienst —</option>${models.map((m,i)=>`<option value="${i}">${safe(m.label)} · ${safe(m.start)}–${safe(m.end)}</option>`).join('')}</select></div><div class="form-field"><label for="f-employeeId">Mitarbeiter</label><select id="f-employeeId" name="employeeId"><option value="">— unbesetzt —</option>${shiftEmployeeOptions(sid,d,eid)}</select></div>${formField('Datum *','date',d,'date','required')}${formField('Bezeichnung','label',shift.label||'Dienst')}${formField('Kürzel','code',shift.code||shiftCodeOf({label:shift.label||'Dienst',start:shift.start||'06:00',end:shift.end||'14:00'}),'text','maxlength="3"')}${formField('Beginn *','start',shift.start||'06:00','time','required')}${formField('Ende *','end',shift.end||'14:00','time','required')}<div class="form-field wide">${formField('Grund der Änderung'+(shift.id?' *':''),'reason','','text')}<div class="form-help">Der Grund erscheint in der Änderungsübersicht der Dienstplanung – nicht im Mitarbeiterportal.</div></div><div class="form-field wide"><label for="f-note">Notiz</label><textarea id="f-note" name="note">${safe(shift.note||'')}</textarea></div><div class="form-field wide"><div class="form-help">Stammdienste stammen aus der Objektakte. „Freier / Sonderdienst“ für Eventualdienste. Beim Speichern wird auf Doppelbelegung und Abwesenheit geprüft.</div></div></div>${shift.id?`<button type="button" class="btn btn-sm" style="color:#bd4e55;margin-top:12px" data-action="delete-shift" data-id="${shift.id}">Schicht löschen</button>`:''}`,shift.id?'Änderungen speichern':'Schicht speichern',{type:'shift',id:shift.id});
   }
   function conflictCheck(s,ignoreId){const warnings=[];const e=employeeBy(s.employeeId);if(!e&&s.employeeId)warnings.push({level:'critical',msg:'Ausgewählter Mitarbeiter existiert nicht mehr.'});if(e&&e.status!=='Aktiv')warnings.push({level:'warning',msg:`${fullName(e)} ist als „${e.status}“ markiert.`});if(e){if(s.siteId&&s.date&&!eligibleForSite(e,s.siteId,s.date))warnings.push({level:'critical',msg:`${fullName(e)} ist für ${siteLabel(s.siteId)} am ${fmtDate(dateObj(s.date))} nicht zugewiesen.`});const abs=state.absences.find(a=>a.employeeId===e.id&&a.date===s.date);if(abs)warnings.push({level:'critical',msg:`${fullName(e)} ist am ${fmtDate(dateObj(s.date))} als ${abs.type} eingetragen.`});for(const other of state.shifts.filter(x=>x.id!==ignoreId&&x.employeeId===e.id&&x.date===s.date)){const a0=timeToMin(s.start),a1=a0+shiftDuration(s),b0=timeToMin(other.start),b1=b0+shiftDuration(other);if(a0<b1&&b0<a1)warnings.push({level:'critical',msg:`Zeitüberschneidung mit ${siteLabel(other.siteId)} (${other.start}–${other.end}).`});}const dup=state.shifts.find(x=>x.id!==ignoreId&&x.employeeId===e.id&&x.date===s.date&&x.siteId===s.siteId&&x.start===s.start&&x.end===s.end);if(dup)warnings.push({level:'critical',msg:`Doppelte Dienstzuweisung: ${fullName(e)} ist am ${fmtDate(dateObj(s.date))} bereits für ${siteLabel(s.siteId)} ${s.start}–${s.end} eingeplant.`});const site=siteBy(s.siteId);if(site?.qual&&e.qual&&!e.qual.toLowerCase().includes(site.qual.toLowerCase()))warnings.push({level:'warning',msg:`Qualifikation „${site.qual}“ ist bei ${fullName(e)} nicht als gültig nachgewiesen.`});}return warnings;}
-  function submitForm(form){const data=new FormData(form),v=Object.fromEntries(data.entries());if(modalMode?.type==='employee'){
+  function submitForm(form){
+    const data=new FormData(form),v=Object.fromEntries(data.entries());
+    if(modalMode?.type==='time-device'){
+      (async()=>{
+        try{
+          const res=await fetch('/api/time-tracking/devices',{
+            method:'POST',
+            headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},
+            body:JSON.stringify({name:v.name,siteId:v.siteId,status:v.status||'active',appVersion:v.appVersion||''})
+          });
+          const data=await res.json().catch(()=>({}));
+          if(!res.ok)throw new Error(data.error||'Gerät konnte nicht registriert werden');
+          closeModal();
+          await refreshTimeTracking();
+          render();
+          if(data.registrationToken)showInfoModal('Gerät registriert',`<div class="validation-box"><b>Einmaliges Registrierungstoken</b><br><code>${safe(data.registrationToken)}</code><br><br>Dieses Token nur im Android-Gerätespeicher hinterlegen und nicht dauerhaft im Browser belassen.</div>`);
+          else toast('Gerät registriert.');
+        }catch(err){toast(err.message||'Gerät konnte nicht registriert werden',true);}
+      })();
+    }else if(modalMode?.type==='time-tag'){
+      (async()=>{
+        try{
+          const res=await fetch('/api/time-tracking/tags',{
+            method:'POST',
+            headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},
+            body:JSON.stringify({id:v.id,tagType:v.tagType,siteId:v.siteId||null,employeeId:v.employeeId||null,label:v.label,status:v.status||'active'})
+          });
+          const data=await res.json().catch(()=>({}));
+          if(!res.ok)throw new Error(data.error||'Tag konnte nicht registriert werden');
+          closeModal();
+          await refreshTimeTracking();
+          render();
+          toast('NFC-Tag registriert.');
+        }catch(err){toast(err.message||'Tag konnte nicht registriert werden',true);}
+      })();
+    }else if(modalMode?.type==='time-correction'){
+      (async()=>{
+        try{
+          const res=await fetch('/api/time-tracking/corrections',{
+            method:'POST',
+            headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},
+            body:JSON.stringify({eventId:v.eventId,requestedTime:v.requestedTime,reason:v.reason})
+          });
+          const data=await res.json().catch(()=>({}));
+          if(!res.ok)throw new Error(data.error||'Korrektur konnte nicht angelegt werden');
+          closeModal();
+          await refreshTimeTracking();
+          render();
+          toast('Zeitkorrektur beantragt.');
+        }catch(err){toast(err.message||'Korrektur konnte nicht angelegt werden',true);}
+      })();
+    }else if(modalMode?.type==='time-account'){
+      (async()=>{
+        try{
+          const employeeId=v.employeeId;
+          const res=await fetch(`/api/time-tracking/time-accounts/${encodeURIComponent(employeeId)}`,{
+            method:'PATCH',
+            headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},
+            body:JSON.stringify({
+              contractMonthlyMinutes:Number(v.contractMonthlyMinutes),
+              overtimeBalanceMinutes:Number(v.overtimeBalanceMinutes||0),
+              leaveBalanceDays:Number(v.leaveBalanceDays||0),
+              asOfDate:v.asOfDate||null
+            })
+          });
+          const data=await res.json().catch(()=>({}));
+          if(!res.ok)throw new Error(data.error||'Zeitkonto konnte nicht gespeichert werden');
+          closeModal();
+          await refreshTimeTracking();
+          render();
+          toast('Zeitkonto gespeichert.');
+        }catch(err){toast(err.message||'Zeitkonto konnte nicht gespeichert werden',true);}
+      })();
+    }else if(modalMode?.type==='employee'){
       const existing=state.employees.find(x=>x.id===modalMode.id);if(state.employees.some(x=>x.number===v.number&&x.id!==modalMode.id)){toast('Diese Personalnummer ist bereits vergeben.',true);return;}
       const selected=[...form.querySelector('[name="sites"]').selectedOptions].map(o=>o.value);const quals=selectedQuals(form);const temps=[...form.querySelectorAll('[data-temp-assignment]')].map(r=>({id:r.dataset.id||id('tmp'),siteId:r.querySelector('.ta-site').value,from:r.querySelector('.ta-from').value,to:r.querySelector('.ta-to').value})).filter(t=>t.siteId&&t.from&&t.to);if(temps.some(t=>t.from>t.to)){toast('Bei einer zeitlichen Zuweisung darf „Bis“ nicht vor „Von“ liegen.',true);return;}const obj={...existing,...v,id:existing?.id||id('e'),hours:Number(v.hours)||0,sites:selected,tempAssignments:temps,qualList:quals,qual:quals.join(', ')};if(existing)state.employees=state.employees.map(x=>x.id===existing.id?obj:x);else state.employees.push(obj);save();closeModal();render();toast(existing?'Mitarbeiterprofil aktualisiert.':'Mitarbeiter angelegt.');
     }else if(modalMode?.type==='user'){
@@ -750,7 +898,47 @@
     if(a==='edit-absence'){const ab=state.absences.find(x=>x.id===idv);if(ab&&currentRole()==='site_lead'&&!scopedEmployees().some(e=>e.id===ab.employeeId)){toast('Dieser Mitarbeiter liegt außerhalb deines Objektbereichs.',true);return;}}
     if(a==='employee-matrix'){const em=employeeBy(idv);if(em&&currentRole()==='site_lead'&&!scopedEmployees().some(e=>e.id===em.id)){toast('Dieser Mitarbeiter liegt außerhalb deines Objektbereichs.',true);return;}}
     if(a==='edit-shift'){const sh=state.shifts.find(x=>x.id===idv);if(sh&&currentRole()==='site_lead'&&!scopedSiteIds().includes(sh.siteId)){toast('Diese Schicht liegt außerhalb deines Objektbereichs.',true);return;}}
-    switch(a){case'new-shift':shiftForm();break;case'new-shift-cell':shiftForm({}, {date:el.dataset.date,employeeId:el.dataset.employee});break;case'edit-shift':{const s=state.shifts.find(x=>x.id===idv);if(s)shiftForm(s);break;}case'generate-standard-shifts':{
+    switch(a){
+    case'new-time-account':{
+      showModal('Mitarbeiter-Zeitkonto pflegen',`<div class="form-grid"><div class="form-field wide"><label for="f-employeeId">Mitarbeiter *</label><select id="f-employeeId" name="employeeId" required>${scopedEmployees().map(e=>`<option value="${e.id}">${safe(fullName(e))}</option>`).join('')}</select></div>${formField('Vertragliches Monatssoll in Minuten *','contractMonthlyMinutes','','number','required min="0"')}${formField('Überstundensaldo in Minuten','overtimeBalanceMinutes','0','number','')}${formField('Urlaubssaldo in Tagen','leaveBalanceDays','0','number','min="0" step="0.01"')}${formField('Stichtag','asOfDate','','date','')}</div>`,`Zeitkonto speichern`,{type:'time-account'});
+      break;
+    }
+    case'export-time-csv':
+    case'export-time-pdf':{
+      const [from,to]=monthBounds();
+      const format=a==='export-time-csv'?'csv':'pdf';
+      location.href=`/api/time-tracking/reports/export.${format}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+      break;
+    }
+    case'refresh-time-tracking':refreshTimeTracking().then(()=>render());break;
+    case'new-time-device':{
+      showModal('Zeiterfassungsgerät registrieren',`<div class="form-grid">${formField('Gerätename *','name','','text','required')}<div class="form-field"><label for="f-siteId">Objekt *</label><select id="f-siteId" name="siteId" required>${state.sites.map(s=>`<option value="${s.id}">${safe(s.name)}</option>`).join('')}</select></div>${formField('App-Version','appVersion','','text','')}<div class="form-field"><label for="f-status">Status</label><select id="f-status" name="status"><option value="active">Aktiv</option><option value="suspended">Gesperrt</option><option value="disabled">Deaktiviert</option></select></div></div>`,`Gerät registrieren`,{type:'time-device'});
+      break;
+    }
+    case'new-time-tag':{
+      showModal('NFC-Tag registrieren',`<div class="form-grid">${formField('Tag-ID / UID *','id','','text','required')}<div class="form-field"><label for="f-tagType">Tag-Typ *</label><select id="f-tagType" name="tagType" required><option value="standard">Standard-NFC-Tag</option><option value="secure">Sicherer NFC-Tag</option></select></div>${formField('Bezeichnung','label','','text','')}<div class="form-field"><label for="f-siteId">Objekt</label><select id="f-siteId" name="siteId"><option value="">Nicht objektgebunden</option>${state.sites.map(s=>`<option value="${s.id}">${safe(s.name)}</option>`).join('')}</select></div><div class="form-field"><label for="f-employeeId">Mitarbeiterbindung</label><select id="f-employeeId" name="employeeId"><option value="">Nicht persönlich gebunden</option>${scopedEmployees().map(e=>`<option value="${e.id}">${safe(fullName(e))}</option>`).join('')}</select></div><div class="form-field"><label for="f-status">Status</label><select id="f-status" name="status"><option value="active">Aktiv</option><option value="suspended">Gesperrt</option><option value="disabled">Deaktiviert</option></select></div></div><div class="validation-box"><b>Sicherheitsgrenze:</b> Standard-NFC-Tags bieten keine kryptografische Authentisierung. Sichere Tags benötigen Challenge-/Geräteunterstützung und reale Hardwareabnahme.</div>`,`Tag registrieren`,{type:'time-tag'});
+      break;
+    }
+    case'request-time-correction':{
+      const own=(state.timeTracking?.events||[]).filter(e=>!isEmployee()||e.employee_id===currentUser().employeeId);
+      if(!own.length){toast('Es gibt kein eigenes Buchungsereignis für eine Korrektur.',true);break;}
+      showModal('Zeitkorrektur beantragen',`<div class="form-grid"><div class="form-field wide"><label for="f-eventId">Originalbuchung *</label><select id="f-eventId" name="eventId" required>${own.map(e=>`<option value="${e.id}">${fmtChangeTime(e.server_time)} · ${safe(e.event_type)} · ${safe(e.state_after)}</option>`).join('')}</select></div>${formField('Korrekte Zeit *','requestedTime','','datetime-local','required')}<div class="form-field wide"><label for="f-reason">Grund *</label><textarea id="f-reason" name="reason" required></textarea></div></div>`,`Korrektur beantragen`,{type:'time-correction'});
+      break;
+    }
+    case'approve-time-correction':
+    case'reject-time-correction':{
+      const decision=a==='approve-time-correction'?'approved':'rejected';
+      (async()=>{
+        try{
+          const res=await fetch(`/api/time-tracking/corrections/${idv}/decision`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({decision})});
+          const data=await res.json().catch(()=>({}));
+          if(!res.ok)throw new Error(data.error||'Entscheidung fehlgeschlagen');
+          await refreshTimeTracking();render();toast(decision==='approved'?'Korrektur freigegeben.':'Korrektur abgelehnt.');
+        }catch(err){toast(err.message||'Entscheidung fehlgeschlagen',true);}
+      })();
+      break;
+    }
+    case'new-shift':shiftForm();break;case'new-shift-cell':shiftForm({}, {date:el.dataset.date,employeeId:el.dataset.employee});break;case'edit-shift':{const s=state.shifts.find(x=>x.id===idv);if(s)shiftForm(s);break;}case'generate-standard-shifts':{
       const monthKey=`${month.getFullYear()}-${String(month.getMonth()+1).padStart(2,'0')}`;
       const days=new Date(month.getFullYear(),month.getMonth()+1,0).getDate();
       const planned=[];
@@ -831,6 +1019,7 @@
       state=data.state;appVersion=data.version;csrfToken=data.csrfToken;
       state.activeUserId=data.user.id;
       selectedSiteIds=state.sites[0]?.id?[state.sites[0].id]:[];
+      await refreshTimeTracking();
       render();
     }catch(err){
       page.innerHTML='<div class="notice-strip"><b>Server nicht erreichbar.</b> Bitte neu anmelden.</div>';
