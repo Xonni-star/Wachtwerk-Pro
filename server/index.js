@@ -12,6 +12,16 @@ const { sendMatrices, sendTestMail, smtpConfig } = require('./mail');
 const { getServerSettings, saveServerSettings } = require('./settings');
 const QRCode = require('qrcode');
 const { generateTotpSecret, verifyTotp } = require('./totp');
+const { normalizePublicKeyPem, verifyLicenseArtifact } = require('./licensing/license-verifier');
+const {
+  getOrCreateInstallationId,
+  loadStoredLicense,
+  evaluateStoredLicense,
+  saveActivation,
+  recordOfflineVerification,
+  markLicenseVerified
+} = require('./licensing/license-store');
+const { requireLicenseFeature } = require('./licensing/license-middleware');
 
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -19,6 +29,9 @@ const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const SESSION_COOKIE = 'ww_sid';
 const SESSION_HOURS = Number(process.env.SESSION_HOURS || 8);
 const COOKIE_SECURE = process.env.COOKIE_SECURE === 'true';
+const LICENSE_SERVER_URL = String(process.env.LICENSE_SERVER_URL || '').replace(/\/$/, '');
+const LICENSE_SERVER_ACTIVATION_TOKEN = String(process.env.LICENSE_SERVER_ACTIVATION_TOKEN || '');
+const LICENSE_PUBLIC_KEY_PEM = normalizePublicKeyPem(process.env.LICENSE_PUBLIC_KEY_PEM);
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
@@ -162,6 +175,28 @@ function publicUser(session) {
     siteIds: session.site_ids || [],
     totpEnabled: session.totp_enabled
   };
+}
+
+async function licenseServerRequest(apiPath, body) {
+  if (!LICENSE_SERVER_URL) throw Object.assign(new Error('Lizenzserver ist nicht konfiguriert'), { statusCode: 503 });
+  if (!LICENSE_SERVER_ACTIVATION_TOKEN) throw Object.assign(new Error('Lizenzserver-Token fehlt'), { statusCode: 503 });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch(`${LICENSE_SERVER_URL}${apiPath}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${LICENSE_SERVER_ACTIVATION_TOKEN}`
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal
+    });
+    const data = await response.json().catch(() => ({}));
+    return { ok: response.ok, status: response.status, data };
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 app.get('/api/health', async (_req, res) => {
@@ -316,7 +351,7 @@ app.put('/api/admin/settings', requireSession(true), requireCsrf, requireSameOri
   } catch (err) { next(err); }
 });
 
-app.post('/api/admin/settings/test-mail', requireSession(true), requireCsrf, requireSameOrigin, async (req, res, next) => {
+app.post('/api/admin/settings/test-mail', requireSession(true), requireCsrf, requireSameOrigin, requireLicenseFeature('mail', pool, LICENSE_PUBLIC_KEY_PEM), async (req, res, next) => {
   try {
     if (!['admin', 'management'].includes(req.session.role)) return res.status(403).json({ error: 'Keine Berechtigung' });
     const to = String(req.body?.to || req.session.email || '').trim();
@@ -343,12 +378,97 @@ app.get('/api/bootstrap', requireSession(true), async (req, res, next) => {
     const user = { id: req.session.user_id, name: req.session.name, email: req.session.email, role: req.session.role, employeeId: req.session.employee_id, siteIds: req.session.site_ids || [] };
     const state = filterStateForUser(full, user);
     const settings = await getServerSettings(pool, false);
+    const licenseState = await evaluateStoredLicense(pool, LICENSE_PUBLIC_KEY_PEM, { source: 'active' });
+    licenseState.installationId = await getOrCreateInstallationId(pool, process.env);
     state.company = { ...(state.company || {}), emailEnabled: Boolean(smtpConfig({ ...settings, smtpPass: '' }) || process.env.SMTP_HOST), publicUrl: settings.publicUrl || process.env.PUBLIC_ORIGIN || '', archiveEndpoint: '/api/archives' };
+    state.license = licenseState;
     res.json({ user, csrfToken: req.session.csrf_token, version: full._version, state });
   } catch (err) { next(err); }
 });
 
-app.patch('/api/state', requireSession(true), requireCsrf, requireSameOrigin, async (req, res, next) => {
+app.get('/api/license/status', requireSession(true), async (req, res, next) => {
+  try {
+    if (!['management', 'admin'].includes(req.session.role)) {
+      return res.status(403).json({ error: 'Keine Lizenzverwaltungsberechtigung' });
+    }
+    const installationId = await getOrCreateInstallationId(pool, process.env);
+    const row = await loadStoredLicense(pool);
+    if (!row) {
+      const state = await evaluateStoredLicense(pool, LICENSE_PUBLIC_KEY_PEM, { source: 'offline' });
+      await recordOfflineVerification(pool, state, 'local-status');
+      return res.json({ installationId, license: state });
+    }
+
+    let state;
+    try {
+      const remote = await licenseServerRequest('/api/v1/status', {
+        licenseId: row.license_id,
+        installationId
+      });
+      if (remote.ok) {
+        state = await evaluateStoredLicense(pool, LICENSE_PUBLIC_KEY_PEM, { source: 'active' });
+        await markLicenseVerified(pool, row, state, 'license-server');
+      } else {
+        state = await evaluateStoredLicense(pool, LICENSE_PUBLIC_KEY_PEM, { source: 'offline' });
+        await recordOfflineVerification(pool, state, 'offline-fallback');
+      }
+    } catch (_) {
+      state = await evaluateStoredLicense(pool, LICENSE_PUBLIC_KEY_PEM, { source: 'offline' });
+      await recordOfflineVerification(pool, state, 'offline-fallback');
+    }
+    res.json({ installationId, license: state });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/license/activate', requireSession(true), requireCsrf, requireSameOrigin, async (req, res, next) => {
+  try {
+    if (!['management', 'admin'].includes(req.session.role)) {
+      return res.status(403).json({ error: 'Keine Lizenzverwaltungsberechtigung' });
+    }
+    if (!LICENSE_PUBLIC_KEY_PEM) {
+      return res.status(503).json({ error: 'Oeffentlicher Lizenzschluessel ist nicht konfiguriert' });
+    }
+    if (!LICENSE_SERVER_URL || !LICENSE_SERVER_ACTIVATION_TOKEN) {
+      return res.status(503).json({ error: 'Lizenzserver ist nicht konfiguriert' });
+    }
+
+    const artifact = req.body?.artifact;
+    const localVerification = verifyLicenseArtifact(artifact, LICENSE_PUBLIC_KEY_PEM, artifact?.kid || null);
+    if (!localVerification.valid) {
+      return res.status(400).json({ error: 'Lizenzartefakt ist ungueltig', reason: localVerification.reason });
+    }
+
+    const installationId = await getOrCreateInstallationId(pool, process.env);
+    let remote;
+    try {
+      remote = await licenseServerRequest('/api/v1/activate', { artifact, installationId });
+    } catch (err) {
+      if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+      throw err;
+    }
+    if (!remote.ok) {
+      return res.status(remote.status === 401 ? 502 : remote.status).json({
+        error: 'Lizenzaktivierung wurde vom Lizenzserver abgelehnt'
+      });
+    }
+    if (!remote.data?.licenseId) {
+      return res.status(502).json({ error: 'Lizenzserver-Antwort ist unvollstaendig' });
+    }
+    if (String(remote.data.licenseId) !== String(localVerification.payload.licenseId)) {
+      return res.status(400).json({ error: 'Lizenz-ID stimmt nicht mit dem Artefakt ueberein' });
+    }
+
+    await saveActivation(pool, remote.data, artifact, artifact.kid, process.env);
+    const state = await evaluateStoredLicense(pool, LICENSE_PUBLIC_KEY_PEM, { source: 'active' });
+    res.json({ ok: true, installationId, license: state });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.patch('/api/state', requireSession(true), requireCsrf, requireSameOrigin, requireLicenseFeature('scheduling', pool, LICENSE_PUBLIC_KEY_PEM), async (req, res, next) => {
   const users = req.body?.state?.users;
   if (Array.isArray(users) && users.some(u => u.password && String(u.password).length < 12)) return res.status(400).json({ error: 'Passwort muss mindestens 12 Zeichen haben.' });
   try {
@@ -361,7 +481,7 @@ app.patch('/api/state', requireSession(true), requireCsrf, requireSameOrigin, as
   } catch (err) { next(err); }
 });
 
-app.post('/api/requests/:id/decision', requireSession(true), requireCsrf, requireSameOrigin, async (req, res, next) => {
+app.post('/api/requests/:id/decision', requireSession(true), requireCsrf, requireSameOrigin, requireLicenseFeature('scheduling', pool, LICENSE_PUBLIC_KEY_PEM), async (req, res, next) => {
   const client = await pool.connect();
   try {
     if (!['management', 'admin', 'dispatcher', 'site_lead'].includes(req.session.role)) {
@@ -446,7 +566,7 @@ app.post('/api/requests/:id/decision', requireSession(true), requireCsrf, requir
   }
 });
 
-app.post('/api/mail/matrices', requireSession(true), requireCsrf, requireSameOrigin, async (req, res, next) => {
+app.post('/api/mail/matrices', requireSession(true), requireCsrf, requireSameOrigin, requireLicenseFeature('mail', pool, LICENSE_PUBLIC_KEY_PEM), async (req, res, next) => {
   try {
     if (!['management', 'admin', 'dispatcher', 'site_lead'].includes(req.session.role)) return res.status(403).json({ error: 'Keine Berechtigung' });
     const monthKey = String(req.body?.month || '').slice(0, 7);
@@ -465,7 +585,7 @@ app.post('/api/mail/matrices', requireSession(true), requireCsrf, requireSameOri
   } catch (err) { next(err); }
 });
 
-app.get('/api/archives', requireSession(true), async (req, res, next) => {
+app.get('/api/archives', requireSession(true), requireLicenseFeature('archives', pool, LICENSE_PUBLIC_KEY_PEM), async (req, res, next) => {
   try {
     const siteId = String(req.query.siteId || '');
     const month = String(req.query.month || '');
@@ -491,6 +611,16 @@ app.use((err, _req, res, _next) => {
 async function migrate() {
   const schema = fs.readFileSync(path.join(__dirname, '..', 'db', 'schema.sql'), 'utf8');
   await pool.query(schema);
+  const migrationDir = path.join(__dirname, '..', 'db', 'migrations');
+  if (fs.existsSync(migrationDir)) {
+    const files = fs.readdirSync(migrationDir)
+      .filter((name) => /^\d+.*\.sql$/.test(name))
+      .sort((a, b) => a.localeCompare(b, 'de'));
+    for (const name of files) {
+      const sql = fs.readFileSync(path.join(migrationDir, name), 'utf8');
+      await pool.query(sql);
+    }
+  }
 }
 
 async function seed() {

@@ -1,0 +1,23 @@
+{
+  "name": "wachtwerk-license-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Separater Lizenzserver fuer Wachtwerk-Pro",
+  "main": "src/app.js",
+  "scripts": {
+    "start": "node src/app.js",
+    "dev": "node --watch src/app.js",
+    "test": "node --test",
+    "generate-keypair": "node scripts/generate-keypair.js",
+    "hash-password": "node scripts/hash-password.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "express": "5.1.0",
+    "express-rate-limit": "8.7.5",
+    "helmet": "8.1.0",
+    "pg": "8.16.3"
+  }
+}
