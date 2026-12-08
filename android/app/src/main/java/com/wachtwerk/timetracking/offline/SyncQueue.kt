@@ -10,7 +10,9 @@ object SyncQueue {
                 operationId = operationId,
                 payloadJson = payload.toString(),
                 status = "pending",
-                createdAt = System.currentTimeMillis()
+                createdAt = System.currentTimeMillis(),
+                deviceStatus = "device_bound",
+                serverStatus = "not_confirmed"
             )
         )
     }

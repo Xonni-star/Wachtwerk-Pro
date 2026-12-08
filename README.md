@@ -211,6 +211,6 @@ docker compose --profile test up -d --build
 
 - Nur ein Unternehmen, keine Mandantenfähigkeit.
 - Kein SSO/OIDC; lokale Konten mit Pflicht-TOTP.
-- Keine Lohnabrechnung und keine Zeiterfassungsterminals.
+- Keine Lohnabrechnung; Zeiterfassungsterminals sind serverautoritative NFC-Terminals mit administrierter Gerätebindung.
 - Backup/Restore, DSGVO-Unterlagen und Betriebskonzept sind Betreiberpflichten.
 - Vor echten Personendaten: `docs/PRODUCTION.md` vollständig abarbeiten.

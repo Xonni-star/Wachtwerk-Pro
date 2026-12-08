@@ -48,6 +48,13 @@
 - Kein reales Android-Gerät wurde angeschlossen.
 - Keine authentifizierte Browserrolle wurde mit einem echten TOTP-Anmeldekonto vollständig durchgeklickt.
 - Keine reale Android-Geräte-/Hardwareabnahme wurde behauptet.
+- Kein reales Lock-Task-/Device-Owner-Enrollment wurde durchgeführt.
+- Keine reale Terminal-/NFC-Provisionierung wurde hardwareseitig bestaetigt.
+
+## Browser-Screenshot-Nachweise
+
+- `docs/screenshots/terminal-login.png` zeigt die reale lokale Loginansicht des Docker-Teststacks.
+- `docs/screenshots/terminal-device-management.png` zeigt die reale lokale Gerätesicht mit einer datenbankseitig registrierten Terminalzeile. Die Lizenzwarnung und der Offline-/Leerstatus sind tatsächlicher Live-Status, kein Mock-Dashboard.
 
 ## Freigabebedingung
 

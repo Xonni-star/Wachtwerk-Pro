@@ -392,7 +392,15 @@
       const emp=empEvent?employeeBy(empEvent.employee_id):null;
       return `<tr><td>${fmtChangeTime(c.created_at)}</td><td>${emp?safe(fullName(emp)):safe(c.requested_by)}</td><td>${safe(c.reason)}</td><td>${fmtChangeTime(c.requested_time)}</td><td>${pill(c.status,c.status==='approved'?'green':c.status==='rejected'?'red':'orange')}</td><td>${c.status==='pending'&&staff&&['management','admin','dispatcher','site_lead'].includes(currentRole())?`<button class="btn btn-sm" data-action="approve-time-correction" data-id="${c.id}">Freigeben</button><button class="btn btn-sm" data-action="reject-time-correction" data-id="${c.id}">Ablehnen</button>`:'—'}</td></tr>`;
     }).join('');
-    const deviceRows=(tt.devices||[]).map(d=>`<tr><td>${safe(d.name)}</td><td>${safe(d.id)}</td><td>${safe(siteLabel(d.site_id))}</td><td>${pill(d.status,d.status==='active'?'green':d.status==='suspended'?'orange':'gray')}</td><td>${d.last_seen_at?fmtChangeTime(d.last_seen_at):'—'}</td></tr>`).join('');
+    const deviceRows=(tt.devices||[]).map(d=>{
+      const actions=staff&&['management','admin'].includes(currentRole())?
+        `<button class="btn btn-sm" data-action="activate-time-device" data-id="${d.id}">Freischalten</button>
+         <button class="btn btn-sm" data-action="suspend-time-device" data-id="${d.id}">Sperren</button>
+         <button class="btn btn-sm" data-action="disable-time-device" data-id="${d.id}">Deaktivieren</button>
+         <button class="btn btn-sm" data-action="reassign-time-device" data-id="${d.id}">Neu zuordnen</button>`
+        :'';
+      return `<tr><td><strong>${safe(d.name||d.id)}</strong><br><span class="subheading">${safe(d.id)}</span></td><td>${safe(siteLabel(d.site_id))}</td><td>${pill(d.connection_status||'offline',d.connection_status==='online'?'green':'gray')}</td><td>${d.last_sync_at?fmtChangeTime(d.last_sync_at):'—'}</td><td>${pill(d.activation_status||'pending',d.activation_status==='active'?'green':d.activation_status==='revoked'?'red':'orange')}<br>${pill(d.status,d.status==='active'?'green':d.status==='suspended'?'orange':'gray')}</td><td>${safe(d.app_version||'—')}</td><td>${d.last_activity_at?fmtChangeTime(d.last_activity_at):'—'}</td><td><button class="btn btn-sm" data-action="details-time-device" data-id="${d.id}">Details</button><button class="btn btn-sm" data-action="history-time-device" data-id="${d.id}">Verlauf</button>${actions}</td></tr>`;
+    }).join('');
     const tagRows=(tt.tags||[]).map(t=>`<tr><td>${safe(t.id)}</td><td>${t.tag_type==='secure'?pill('Sicherer Tag','blue'):pill('Standard-NFC','orange')}</td><td>${safe(t.label||'—')}</td><td>${safe(t.site_id?siteLabel(t.site_id):'Alle zugeordneten Objekte')}</td><td>${t.employee_id?safe(employeeBy(t.employee_id)?fullName(employeeBy(t.employee_id)):t.employee_id):'Nicht persönlich gebunden'}</td><td>${pill(t.status,t.status==='active'?'green':'gray')}</td></tr>`).join('');
     const dashboard=tt.dashboard||{};
     const accountRows=(tt.accounts||[]).map(account=>{
@@ -420,7 +428,7 @@
       ${staff&&dashboard.summary?.length?`<section class="panel table-panel"><div class="panel-head"><div><h2>Live Soll-/Ist-Vergleich</h2><p>Serverseitig aggregierte Heute-Buchungen</p></div></div><div class="data-table-wrap"><table><thead><tr><th>MITARBEITER</th><th>DATUM</th><th>SOLL</th><th>IST</th><th>PAUSE</th><th>SALDO</th><th>STATUS</th></tr></thead><tbody>${dashboard.summary.map(s=>`<tr><td>${safe(employeeBy(s.employeeId)?fullName(employeeBy(s.employeeId)):s.employeeId)}</td><td>${safe(s.date)}</td><td>${s.plannedMinutes} Min.</td><td>${s.workedMinutes} Min.</td><td>${s.breakMinutes} Min.</td><td>${s.balanceMinutes} Min.</td><td>${pill(s.status,s.status==='closed'?'green':s.status==='open'?'orange':'gray')}</td></tr>`).join('')}</tbody></table></div></section>`:''}
       ${staff?`<section class="panel table-panel" style="margin-top:0">
         <div class="panel-head"><div><h2>Geräte</h2><p>Registrierte NFC-Geräte und Objektzuordnung</p></div></div>
-        <div class="data-table-wrap"><table><thead><tr><th>NAME</th><th>GERÄTE-ID</th><th>OBJEKT</th><th>STATUS</th><th>ZULETZT GESEHEN</th></tr></thead><tbody>${deviceRows||'<tr><td colspan="5"><div class="empty-state">Keine Geräte registriert.</div></td></tr>'}</tbody></table></div>
+        <div class="data-table-wrap"><table><thead><tr><th>TERMINAL / GERÄT</th><th>FESTES OBJEKT</th><th>VERBINDUNG</th><th>LETZTE SYNCHRONISATION</th><th>FREIGABE / SPERRSTATUS</th><th>APP-VERSION</th><th>LETZTE AKTIVITÄT</th><th>AKTIONEN</th></tr></thead><tbody>${deviceRows||'<tr><td colspan="8"><div class="empty-state">Keine Geräte registriert.</div></td></tr>'}</tbody></table></div>
       </section>
       <section class="panel table-panel">
         <div class="panel-head"><div><h2>NFC-Tags</h2><p>Standard-Tags sind nicht kryptografisch sicher; sichere Tags verwenden Challenges.</p></div></div>
@@ -597,7 +605,20 @@
   function conflictCheck(s,ignoreId){const warnings=[];const e=employeeBy(s.employeeId);if(!e&&s.employeeId)warnings.push({level:'critical',msg:'Ausgewählter Mitarbeiter existiert nicht mehr.'});if(e&&e.status!=='Aktiv')warnings.push({level:'warning',msg:`${fullName(e)} ist als „${e.status}“ markiert.`});if(e){if(s.siteId&&s.date&&!eligibleForSite(e,s.siteId,s.date))warnings.push({level:'critical',msg:`${fullName(e)} ist für ${siteLabel(s.siteId)} am ${fmtDate(dateObj(s.date))} nicht zugewiesen.`});const abs=state.absences.find(a=>a.employeeId===e.id&&a.date===s.date);if(abs)warnings.push({level:'critical',msg:`${fullName(e)} ist am ${fmtDate(dateObj(s.date))} als ${abs.type} eingetragen.`});for(const other of state.shifts.filter(x=>x.id!==ignoreId&&x.employeeId===e.id&&x.date===s.date)){const a0=timeToMin(s.start),a1=a0+shiftDuration(s),b0=timeToMin(other.start),b1=b0+shiftDuration(other);if(a0<b1&&b0<a1)warnings.push({level:'critical',msg:`Zeitüberschneidung mit ${siteLabel(other.siteId)} (${other.start}–${other.end}).`});}const dup=state.shifts.find(x=>x.id!==ignoreId&&x.employeeId===e.id&&x.date===s.date&&x.siteId===s.siteId&&x.start===s.start&&x.end===s.end);if(dup)warnings.push({level:'critical',msg:`Doppelte Dienstzuweisung: ${fullName(e)} ist am ${fmtDate(dateObj(s.date))} bereits für ${siteLabel(s.siteId)} ${s.start}–${s.end} eingeplant.`});const site=siteBy(s.siteId);if(site?.qual&&e.qual&&!e.qual.toLowerCase().includes(site.qual.toLowerCase()))warnings.push({level:'warning',msg:`Qualifikation „${site.qual}“ ist bei ${fullName(e)} nicht als gültig nachgewiesen.`});}return warnings;}
   function submitForm(form){
     const data=new FormData(form),v=Object.fromEntries(data.entries());
-    if(modalMode?.type==='time-device'){
+    if(modalMode?.type==='time-device-reassign'){
+      (async()=>{
+        try{
+          const res=await fetch(`/api/time-tracking/devices/${encodeURIComponent(modalMode.deviceId)}/action`,{
+            method:'POST',
+            headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},
+            body:JSON.stringify({action:'reassign',siteId:v.siteId})
+          });
+          const data=await res.json().catch(()=>({}));
+          if(!res.ok)throw new Error(data.error||'Objektzuordnung fehlgeschlagen');
+          closeModal();await refreshTimeTracking();render();toast('Terminal wurde dem Objekt neu zugeordnet.');
+        }catch(err){toast(err.message||'Objektzuordnung fehlgeschlagen',true);}
+      })();
+    }else if(modalMode?.type==='time-device'){
       (async()=>{
         try{
           const res=await fetch('/api/time-tracking/devices',{
@@ -610,7 +631,7 @@
           closeModal();
           await refreshTimeTracking();
           render();
-          if(data.registrationToken)showInfoModal('Gerät registriert',`<div class="validation-box"><b>Einmaliges Registrierungstoken</b><br><code>${safe(data.registrationToken)}</code><br><br>Dieses Token nur im Android-Gerätespeicher hinterlegen und nicht dauerhaft im Browser belassen.</div>`);
+          if(data.registrationToken)showInfoModal('Terminal aktiviert',`<div class="validation-box"><b>Einmaliges Gerätesekret</b><br><code>${safe(data.registrationToken)}</code><br><br>Dieses Geheimnis nur einmalig in das Android-Terminal übertragen. Objekt und Gerät sind serverseitig gebunden; das Terminal kann das Objekt nicht auswählen oder ändern.</div>`);
           else toast('Gerät registriert.');
         }catch(err){toast(err.message||'Gerät konnte nicht registriert werden',true);}
       })();
@@ -911,6 +932,56 @@
       break;
     }
     case'refresh-time-tracking':refreshTimeTracking().then(()=>render());break;
+    case'activate-time-device':
+    case'suspend-time-device':
+    case'disable-time-device':{
+      const action=a==='activate-time-device'?'activate':a==='suspend-time-device'?'suspend':'disable';
+      (async()=>{
+        try{
+          const res=await fetch(`/api/time-tracking/devices/${encodeURIComponent(idv)}/action`,{
+            method:'POST',
+            headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},
+            body:JSON.stringify({action})
+          });
+          const data=await res.json().catch(()=>({}));
+          if(!res.ok)throw new Error(data.error||'Geräteaktion fehlgeschlagen');
+          await refreshTimeTracking();render();
+          toast(action==='activate'?'Gerät freigeschaltet.':action==='suspend'?'Gerät gesperrt.':'Gerät deaktiviert.');
+        }catch(err){toast(err.message||'Geräteaktion fehlgeschlagen',true);}
+      })();
+      break;
+    }
+    case'reassign-time-device':{
+      showModal('Terminal neu zuordnen',`<div class="form-grid"><div class="form-field"><label for="f-siteId">Festes Objekt *</label><select id="f-siteId" name="siteId" required>${state.sites.map(s=>`<option value="${s.id}">${safe(s.name)}</option>`).join('')}</select></div></div>`,`Objekt zuordnen`,{type:'time-device-reassign',deviceId:idv});
+      break;
+    }
+    case'details-time-device':{
+      (async()=>{
+        try{
+          const res=await fetch(`/api/time-tracking/devices/${encodeURIComponent(idv)}/details`);
+          const data=await res.json().catch(()=>({}));
+          if(!res.ok)throw new Error(data.error||'Gerätedetails konnten nicht geladen werden');
+          const d=data.device||{};
+          const site=data.site?.data?.name||siteLabel(d.site_id);
+          const activity=(data.activity||[]).slice(0,10).map(e=>`<li>${fmtChangeTime(e.server_time)} · ${safe(e.event_type)} · ${safe(e.status)}</li>`).join('');
+          const sync=(data.sync||[]).slice(0,10).map(r=>`<li>${fmtChangeTime(r.received_at)} · ${safe(r.status||r.server_status)} · ${safe(r.operation_id)}</li>`).join('');
+          showInfoModal(`Gerätedetails · ${safe(d.name||d.id)}`,`<div class="validation-box"><b>Objekt:</b> ${safe(site)}<br><b>Verbindung:</b> ${safe(d.connection_status)}<br><b>Freigabe:</b> ${safe(d.activation_status)}<br><b>Sperrstatus:</b> ${safe(d.status)}<br><b>App-Version:</b> ${safe(d.app_version||'—')}<br><b>Letzte Synchronisation:</b> ${d.last_sync_at?fmtChangeTime(d.last_sync_at):'—'}<br><b>Letzte Buchungs-/Geräteaktivität:</b> ${d.last_activity_at?fmtChangeTime(d.last_activity_at):d.last_seen_at?fmtChangeTime(d.last_seen_at):'—'}</div><h3>Letzte Buchungen</h3>${activity?`<ul>${activity}</ul>`:'<p>Keine Buchungsaktivität.</p>'}<h3>Letzte Sync-Receipts</h3>${sync?`<ul>${sync}</ul>`:'<p>Keine Sync-Receipts.</p>'}`,true);
+        }catch(err){toast(err.message||'Gerätedetails konnten nicht geladen werden',true);}
+      })();
+      break;
+    }
+    case'history-time-device':{
+      (async()=>{
+        try{
+          const res=await fetch(`/api/time-tracking/devices/${encodeURIComponent(idv)}/history`);
+          const data=await res.json().catch(()=>({}));
+          if(!res.ok)throw new Error(data.error||'Verlauf konnte nicht geladen werden');
+          const history=(data.history||[]).map(h=>`<li>${fmtChangeTime(h.created_at)} · ${safe(h.action)} · ${safe(JSON.stringify(h.detail||{}))}</li>`).join('');
+          showInfoModal('Geräteverlauf',history?`<ul>${history}</ul>`:'<p>Noch keine Geräteaktionen protokolliert.</p>',true);
+        }catch(err){toast(err.message||'Verlauf konnte nicht geladen werden',true);}
+      })();
+      break;
+    }
     case'new-time-device':{
       showModal('Zeiterfassungsgerät registrieren',`<div class="form-grid">${formField('Gerätename *','name','','text','required')}<div class="form-field"><label for="f-siteId">Objekt *</label><select id="f-siteId" name="siteId" required>${state.sites.map(s=>`<option value="${s.id}">${safe(s.name)}</option>`).join('')}</select></div>${formField('App-Version','appVersion','','text','')}<div class="form-field"><label for="f-status">Status</label><select id="f-status" name="status"><option value="active">Aktiv</option><option value="suspended">Gesperrt</option><option value="disabled">Deaktiviert</option></select></div></div>`,`Gerät registrieren`,{type:'time-device'});
       break;

@@ -7,6 +7,7 @@ const path = require('node:path');
 const {
   fingerprint,
   isValidTransition,
+  determineTerminalNextAction,
   shiftContainsTime,
   summarizeEvents,
   timeRangeMinutes,
@@ -23,6 +24,24 @@ test('time-tracking state machine accepts only valid transitions', () => {
   assert.equal(isValidTransition('on_break', 'break_end'), true);
   assert.equal(isValidTransition('on_break', 'check_out'), true);
   assert.equal(isValidTransition('checked_out', 'check_in'), false);
+});
+
+test('terminal next action is derived only from server state', () => {
+  assert.deepEqual(determineTerminalNextAction(null), {
+    nextAction: 'check_in',
+    allowedActions: ['check_in'],
+    state: 'checked_out'
+  });
+  assert.deepEqual(determineTerminalNextAction('checked_in'), {
+    nextAction: 'break_start',
+    allowedActions: ['break_start', 'check_out'],
+    state: 'checked_in'
+  });
+  assert.deepEqual(determineTerminalNextAction('on_break'), {
+    nextAction: 'break_end',
+    allowedActions: ['break_end', 'check_out'],
+    state: 'on_break'
+  });
 });
 
 test('time-tracking fingerprint is stable and payload-sensitive', () => {
@@ -102,10 +121,58 @@ test('time-account migration is additive and defines account tables', () => {
   assert.match(sql, /CREATE TABLE IF NOT EXISTS time_tracking_time_account_entries/i);
 });
 
+test('terminal migration is additive and extends device and receipt states', () => {
+  const migrationPath = path.join(__dirname, '..', 'db', 'migrations', '005_time_tracking_terminal.sql');
+  const sql = fs.readFileSync(migrationPath, 'utf8');
+  assert.doesNotMatch(sql, /\b(DROP TABLE|DROP COLUMN|TRUNCATE|DELETE\s+FROM)\b/i);
+  assert.match(sql, /ADD COLUMN IF NOT EXISTS activation_status TEXT/i);
+  assert.match(sql, /ADD COLUMN IF NOT EXISTS activated_at TIMESTAMPTZ/i);
+  assert.match(sql, /ADD COLUMN IF NOT EXISTS server_status TEXT/i);
+  assert.match(sql, /ADD COLUMN IF NOT EXISTS employee_id TEXT/i);
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS time_tracking_device_events/i);
+});
+
 test('employee event API requires a registered device token and cannot use browser-only manual state', () => {
   const routerPath = path.join(__dirname, '..', 'server', 'time-tracking', 'time-tracking-router.js');
   const source = fs.readFileSync(routerPath, 'utf8');
   assert.match(source, /device_token_required/);
   assert.match(source, /Gerätefreischaltung erforderlich/);
   assert.doesNotMatch(source, /state_after\s*=\s*req\.body/i);
+});
+
+test('terminal API derives employee and object from server bindings', () => {
+  const routerPath = path.join(__dirname, '..', 'server', 'time-tracking', 'time-tracking-router.js');
+  const source = fs.readFileSync(routerPath, 'utf8');
+  assert.match(source, /\/terminal\/status/);
+  assert.match(source, /\/terminal\/resolve/);
+  assert.match(source, /tag\.employee_id/);
+  assert.match(source, /device\.site_id/);
+});
+
+test('Android terminal UI contains no personal login fields', () => {
+  const mainActivityPath = path.join(__dirname, '..', 'android', 'app', 'src', 'main', 'java', 'com', 'wachtwerk', 'timetracking', 'MainActivity.kt');
+  const layoutPath = path.join(__dirname, '..', 'android', 'app', 'src', 'main', 'res', 'layout', 'activity_main.xml');
+  const main = fs.readFileSync(mainActivityPath, 'utf8');
+  const layout = fs.readFileSync(layoutPath, 'utf8');
+  assert.doesNotMatch(main, /\b(login|password|totp|email)\b/i);
+  assert.doesNotMatch(layout, /TOTP|Passwort|E-Mail/i);
+  assert.match(layout, /NFC-Ausweis anhalten/);
+  assert.match(layout, /deviceToken/);
+});
+
+test('central device management exposes real status and actions', () => {
+  const routerPath = path.join(__dirname, '..', 'server', 'time-tracking', 'time-tracking-router.js');
+  const uiPath = path.join(__dirname, '..', 'public', 'main-app.js');
+  const router = fs.readFileSync(routerPath, 'utf8');
+  const ui = fs.readFileSync(uiPath, 'utf8');
+  assert.match(router, /connection_status/);
+  assert.match(router, /last_sync_at/);
+  assert.match(router, /\/devices\/:id\/action/);
+  assert.match(router, /time_tracking_device_events/);
+  assert.match(ui, /Freischalten/);
+  assert.match(ui, /Sperren/);
+  assert.match(ui, /Deaktivieren/);
+  assert.match(ui, /Neu zuordnen/);
+  assert.match(ui, /Details/);
+  assert.match(ui, /Verlauf/);
 });

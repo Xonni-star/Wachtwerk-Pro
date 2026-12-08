@@ -21,7 +21,7 @@ class SyncWorker(appContext: Context, params: WorkerParameters) : CoroutineWorke
         }
 
         return try {
-            val response = TimeTrackingApi(applicationContext).syncBatch(operations)
+            val response = TimeTrackingApi(applicationContext).syncTerminalBatch(operations)
             val results = response.optJSONArray("results") ?: JSONArray()
             var retryable = false
             for (index in 0 until results.length()) {
@@ -31,14 +31,26 @@ class SyncWorker(appContext: Context, params: WorkerParameters) : CoroutineWorke
                 val status = item.optString("status")
                 val httpStatus = item.optInt("httpStatus", 500)
                 if (httpStatus in 200..299 && (status == "accepted" || item.optBoolean("duplicate"))) {
-                    dao.delete(operationId)
+                    dao.update(
+                        operation.copy(
+                            status = "confirmed",
+                            lastAttemptAt = System.currentTimeMillis(),
+                            errorCode = null,
+                            deviceStatus = "device_bound",
+                            serverStatus = "accepted",
+                            receiptId = item.optString("eventId").ifBlank { null }
+                        )
+                    )
                 } else {
                     if (httpStatus >= 500) retryable = true
                     dao.update(
                         operation.copy(
                             status = "conflict",
                             lastAttemptAt = System.currentTimeMillis(),
-                            errorCode = item.optString("code").ifBlank { item.optString("errorCode").ifBlank { "sync_rejected" } }
+                            errorCode = item.optString("code").ifBlank { item.optString("errorCode").ifBlank { "sync_rejected" } },
+                            deviceStatus = "device_bound",
+                            serverStatus = status.ifBlank { item.optString("serverStatus").ifBlank { "rejected" } },
+                            receiptId = item.optString("eventId").ifBlank { null }
                         )
                     )
                 }
