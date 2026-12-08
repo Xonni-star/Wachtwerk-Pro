@@ -9,6 +9,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Entity(tableName = "pending_operations")
 data class PendingOperation(
@@ -17,7 +19,10 @@ data class PendingOperation(
     val status: String = "pending",
     val createdAt: Long,
     val lastAttemptAt: Long? = null,
-    val errorCode: String? = null
+    val errorCode: String? = null,
+    val deviceStatus: String = "pending",
+    val serverStatus: String = "not_confirmed",
+    val receiptId: String? = null
 )
 
 @Dao
@@ -34,11 +39,11 @@ interface PendingOperationDao {
     @Query("DELETE FROM pending_operations WHERE operationId = :operationId")
     suspend fun delete(operationId: String)
 
-    @Query("SELECT COUNT(*) FROM pending_operations")
+    @Query("SELECT COUNT(*) FROM pending_operations WHERE status IN ('pending','conflict')")
     suspend fun count(): Int
 }
 
-@Database(entities = [PendingOperation::class], version = 1, exportSchema = false)
+@Database(entities = [PendingOperation::class], version = 2, exportSchema = false)
 abstract class OfflineDatabase : RoomDatabase() {
     abstract fun pendingOperations(): PendingOperationDao
 
@@ -52,7 +57,18 @@ abstract class OfflineDatabase : RoomDatabase() {
                     context.applicationContext,
                     OfflineDatabase::class.java,
                     "wachtwerk-time-tracking.db"
-                ).build().also { instance = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { instance = it }
             }
+
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE pending_operations ADD COLUMN deviceStatus TEXT NOT NULL DEFAULT 'pending'")
+                database.execSQL("ALTER TABLE pending_operations ADD COLUMN serverStatus TEXT NOT NULL DEFAULT 'not_confirmed'")
+                database.execSQL("ALTER TABLE pending_operations ADD COLUMN receiptId TEXT")
+            }
+        }
     }
 }
