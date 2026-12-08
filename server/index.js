@@ -12,7 +12,11 @@ const { sendMatrices, sendTestMail, smtpConfig } = require('./mail');
 const { getServerSettings, saveServerSettings } = require('./settings');
 const QRCode = require('qrcode');
 const { generateTotpSecret, verifyTotp } = require('./totp');
-const { normalizePublicKeyPem, verifyLicenseArtifact } = require('./licensing/license-verifier');
+const {
+  normalizePublicKeyPem,
+  verifyLicenseArtifact,
+  canManageLicense
+} = require('./licensing/license-verifier');
 const {
   getOrCreateInstallationId,
   loadStoredLicense,
@@ -21,7 +25,10 @@ const {
   recordOfflineVerification,
   markLicenseVerified
 } = require('./licensing/license-store');
-const { requireLicenseFeature } = require('./licensing/license-middleware');
+const {
+  requireLicenseFeature,
+  requireGlobalLicenseGuard
+} = require('./licensing/license-middleware');
 const { createTimeTrackingRouter } = require('./time-tracking/time-tracking-router');
 
 const PORT = Number(process.env.PORT || 8080);
@@ -62,6 +69,7 @@ app.use(helmet({
   crossOriginEmbedderPolicy: false
 }));
 app.use(express.json({ limit: '512kb' }));
+app.use('/api', requireGlobalLicenseGuard(pool, LICENSE_PUBLIC_KEY_PEM));
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -198,6 +206,20 @@ async function licenseServerRequest(apiPath, body) {
   } finally {
     clearTimeout(timeout);
   }
+}
+
+function remoteLicenseStatus(remote, row) {
+  if (!remote?.ok) {
+    if ([404, 410].includes(remote.status)) return 'revoked';
+    return 'remote_unavailable';
+  }
+  const data = remote.data || {};
+  if (data.licenseId && String(data.licenseId) !== String(row?.license_id || '')) return 'invalid';
+  const status = String(data.status || data.state || '').toLowerCase();
+  if (data.revoked === true || data.suspended === true ||
+      ['revoked', 'suspended', 'disabled', 'blocked'].includes(status)) return 'revoked';
+  if (data.expired === true || status === 'expired') return 'expired';
+  return 'active';
 }
 
 app.get('/api/health', async (_req, res) => {
@@ -379,7 +401,7 @@ app.get('/api/bootstrap', requireSession(true), async (req, res, next) => {
     const user = { id: req.session.user_id, name: req.session.name, email: req.session.email, role: req.session.role, employeeId: req.session.employee_id, siteIds: req.session.site_ids || [] };
     const state = filterStateForUser(full, user);
     const settings = await getServerSettings(pool, false);
-    const licenseState = await evaluateStoredLicense(pool, LICENSE_PUBLIC_KEY_PEM, { source: 'active' });
+    const licenseState = await evaluateStoredLicense(pool, LICENSE_PUBLIC_KEY_PEM, { source: 'offline' });
     licenseState.installationId = await getOrCreateInstallationId(pool, process.env);
     state.company = { ...(state.company || {}), emailEnabled: Boolean(smtpConfig({ ...settings, smtpPass: '' }) || process.env.SMTP_HOST), publicUrl: settings.publicUrl || process.env.PUBLIC_ORIGIN || '', archiveEndpoint: '/api/archives' };
     state.license = licenseState;
@@ -389,7 +411,7 @@ app.get('/api/bootstrap', requireSession(true), async (req, res, next) => {
 
 app.get('/api/license/status', requireSession(true), async (req, res, next) => {
   try {
-    if (!['management', 'admin'].includes(req.session.role)) {
+    if (!canManageLicense(req.session.role)) {
       return res.status(403).json({ error: 'Keine Lizenzverwaltungsberechtigung' });
     }
     const installationId = await getOrCreateInstallationId(pool, process.env);
@@ -406,7 +428,35 @@ app.get('/api/license/status', requireSession(true), async (req, res, next) => {
         licenseId: row.license_id,
         installationId
       });
-      if (remote.ok) {
+      const remoteStatus = remoteLicenseStatus(remote, row);
+      if (remoteStatus === 'revoked') {
+        state = {
+          status: 'revoked',
+          entitled: false,
+          entitlements: {},
+          reason: 'license_revoked',
+          expiresAt: null
+        };
+        await markLicenseVerified(pool, row, state, 'license-server');
+      } else if (remoteStatus === 'invalid') {
+        state = {
+          status: 'invalid',
+          entitled: false,
+          entitlements: {},
+          reason: 'license_id_mismatch',
+          expiresAt: null
+        };
+        await markLicenseVerified(pool, row, state, 'license-server');
+      } else if (remoteStatus === 'expired') {
+        state = {
+          status: 'expired',
+          entitled: false,
+          entitlements: {},
+          reason: 'license_expired',
+          expiresAt: remote.data?.expiresAt ? String(remote.data.expiresAt) : null
+        };
+        await markLicenseVerified(pool, row, state, 'license-server');
+      } else if (remote.ok) {
         state = await evaluateStoredLicense(pool, LICENSE_PUBLIC_KEY_PEM, { source: 'active' });
         await markLicenseVerified(pool, row, state, 'license-server');
       } else {
@@ -425,7 +475,7 @@ app.get('/api/license/status', requireSession(true), async (req, res, next) => {
 
 app.post('/api/license/activate', requireSession(true), requireCsrf, requireSameOrigin, async (req, res, next) => {
   try {
-    if (!['management', 'admin'].includes(req.session.role)) {
+    if (!canManageLicense(req.session.role)) {
       return res.status(403).json({ error: 'Keine Lizenzverwaltungsberechtigung' });
     }
     if (!LICENSE_PUBLIC_KEY_PEM) {
@@ -439,6 +489,10 @@ app.post('/api/license/activate', requireSession(true), requireCsrf, requireSame
     const localVerification = verifyLicenseArtifact(artifact, LICENSE_PUBLIC_KEY_PEM, artifact?.kid || null);
     if (!localVerification.valid) {
       return res.status(400).json({ error: 'Lizenzartefakt ist ungueltig', reason: localVerification.reason });
+    }
+    const expiresAt = localVerification.payload.expiresAt ? new Date(localVerification.payload.expiresAt) : null;
+    if (expiresAt && expiresAt <= new Date()) {
+      return res.status(400).json({ error: 'Lizenzartefakt ist abgelaufen', reason: 'license_expired' });
     }
 
     const installationId = await getOrCreateInstallationId(pool, process.env);
@@ -459,6 +513,14 @@ app.post('/api/license/activate', requireSession(true), requireCsrf, requireSame
     }
     if (String(remote.data.licenseId) !== String(localVerification.payload.licenseId)) {
       return res.status(400).json({ error: 'Lizenz-ID stimmt nicht mit dem Artefakt ueberein' });
+    }
+    const remoteActivationStatus = String(remote.data.status || remote.data.state || '').toLowerCase();
+    if (remote.data.revoked === true || remote.data.suspended === true ||
+        ['revoked', 'suspended', 'disabled', 'blocked'].includes(remoteActivationStatus)) {
+      return res.status(403).json({ error: 'Lizenz wurde vom Lizenzserver gesperrt' });
+    }
+    if (remote.data.expired === true || remoteActivationStatus === 'expired') {
+      return res.status(400).json({ error: 'Lizenz wurde vom Lizenzserver als abgelaufen gemeldet' });
     }
 
     await saveActivation(pool, remote.data, artifact, artifact.kid, process.env);
@@ -586,7 +648,7 @@ app.post('/api/mail/matrices', requireSession(true), requireCsrf, requireSameOri
   } catch (err) { next(err); }
 });
 
-app.get('/api/archives', requireSession(true), requireLicenseFeature('archives', pool, LICENSE_PUBLIC_KEY_PEM), async (req, res, next) => {
+app.get('/api/archives', requireSession(true), async (req, res, next) => {
   try {
     const siteId = String(req.query.siteId || '');
     const month = String(req.query.month || '');

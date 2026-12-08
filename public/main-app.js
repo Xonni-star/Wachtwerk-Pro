@@ -11,6 +11,18 @@
   const canManageUsers=()=>['management','admin'].includes(currentRole());
   const canManageCompany=()=>['management','admin'].includes(currentRole());
   const canManageLicense=()=>['management','admin'].includes(currentRole());
+  const licenseLocked=()=>Boolean(state.license && state.license.entitled !== true);
+  const licenseLockBanner=()=>licenseLocked()?`<div class="notice-strip license-lock-banner" role="alert"><b>Lizenz gesperrt:</b> Ohne gültiges signiertes Lizenzartefakt sind Stammdaten- und Fachmoduländerungen gesperrt. Lesen, Exportieren, Login und TOTP bleiben möglich. Management und Administrator können die <button class="text-link" data-nav="license">Lizenzverwaltung</button> öffnen und eine Aktivierung durchführen.</div>`:'';
+  const mutatingActions=new Set([
+    'new-shift','edit-shift','delete-shift','new-employee','edit-employee','new-customer','edit-customer','new-site','edit-site',
+    'new-user','edit-user','new-coverage','delete-coverage','new-absence','edit-absence','delete-absence','new-request',
+    'request-withdraw','request-approve','request-reject','add-shift-model','remove-shift-model','remove-temp-assignment',
+    'add-temp-assignment','remove-logo','clear-smtp-pass','clear-highlights','toggle-change-highlight','ack-changes',
+    'confirm-send-matrices','send-all-matrices','send-selected-matrices','test-server-mail','new-time-account',
+    'activate-time-device','suspend-time-device','disable-time-device','reassign-time-device','new-time-device','new-time-tag',
+    'request-time-correction','approve-time-correction','reject-time-correction'
+  ]);
+  const isMutatingAction=a=>mutatingActions.has(a);
   const COMPANY_REQUIRED=['name','street','zip','city','phone','email','managingDirector','registerCourt','registerNumber','vatId','permitAuthority','chamber','insurer','privacyEmail'];
   const companyMissing=()=>COMPANY_REQUIRED.filter(k=>!String((state.company||{})[k]||'').trim());
   const companyTokenLabels={companyName:'Firmenname',legalForm:'Rechtsform',street:'Straße und Hausnummer',zip:'PLZ',city:'Ort',country:'Land',phone:'Telefon',email:'E-Mail',website:'Website',managingDirector:'Geschäftsführung',registerCourt:'Registergericht',registerNumber:'Registernummer',vatId:'USt-IdNr.',permitAuthority:'Erlaubnisbehörde',permitNumber:'Aktenzeichen',chamber:'IHK',insurer:'Versicherer',insurerAddress:'Versicherungsanschrift',insuranceScope:'Geltungsbereich',privacyEmail:'Datenschutz-E-Mail',dpoName:'Datenschutzbeauftragte:r',dpoEmail:'DSB-E-Mail',supervisoryAuthority:'Aufsichtsbehörde',vsbg:'VSBG-Erklärung'};
@@ -43,6 +55,11 @@
   const page=document.querySelector('#page'), modalRoot=document.querySelector('#modal-root'), toastRoot=document.querySelector('#toast-root');
   const safe=(s='')=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const save=()=>{
+    if(licenseLocked()){
+      clearTimeout(saveTimer);
+      toast('Lizenzgesperrt: Änderungen werden nicht gespeichert.',true);
+      return;
+    }
     if(!csrfToken) return;
     clearTimeout(saveTimer);
     saveTimer=setTimeout(async()=>{
@@ -519,7 +536,21 @@
     document.querySelectorAll('.nav-item[data-view="license"]').forEach(x=>x.style.display=canManageLicense()? '':'none');
     document.documentElement.classList.toggle('is-site-lead',currentRole()==='site_lead');
     document.querySelector('#open-count').textContent=state.shifts.filter(s=>!s.employeeId&&s.date>=ymd(today)&&scopedSiteIds().includes(s.siteId)).length;
-    page.innerHTML=(views[view]||dashboard)();
+    page.innerHTML=licenseLockBanner()+((views[view]||dashboard)());
+    if(licenseLocked()){
+      page.querySelectorAll('[data-action]').forEach(el=>{
+        if(isMutatingAction(el.dataset.action)){
+          el.disabled=true;
+          el.setAttribute('aria-disabled','true');
+        }
+      });
+      page.querySelectorAll('button[type="submit"]').forEach(el=>{
+        if(!el.closest('#license-activate-form')){el.disabled=true;el.setAttribute('aria-disabled','true');}
+      });
+      document.querySelectorAll('[data-action="new-shift"],[data-action^="new-"],[data-action^="edit-"],[data-action^="delete-"]').forEach(el=>{
+        if(isMutatingAction(el.dataset.action)){el.disabled=true;el.setAttribute('aria-disabled','true');}
+      });
+    }
     if(view==='settings')loadServerSettings();
     document.querySelector('#crumb').textContent=titles[view]||'Überblick';
     const comp=state.company||{};
@@ -604,6 +635,10 @@
   }
   function conflictCheck(s,ignoreId){const warnings=[];const e=employeeBy(s.employeeId);if(!e&&s.employeeId)warnings.push({level:'critical',msg:'Ausgewählter Mitarbeiter existiert nicht mehr.'});if(e&&e.status!=='Aktiv')warnings.push({level:'warning',msg:`${fullName(e)} ist als „${e.status}“ markiert.`});if(e){if(s.siteId&&s.date&&!eligibleForSite(e,s.siteId,s.date))warnings.push({level:'critical',msg:`${fullName(e)} ist für ${siteLabel(s.siteId)} am ${fmtDate(dateObj(s.date))} nicht zugewiesen.`});const abs=state.absences.find(a=>a.employeeId===e.id&&a.date===s.date);if(abs)warnings.push({level:'critical',msg:`${fullName(e)} ist am ${fmtDate(dateObj(s.date))} als ${abs.type} eingetragen.`});for(const other of state.shifts.filter(x=>x.id!==ignoreId&&x.employeeId===e.id&&x.date===s.date)){const a0=timeToMin(s.start),a1=a0+shiftDuration(s),b0=timeToMin(other.start),b1=b0+shiftDuration(other);if(a0<b1&&b0<a1)warnings.push({level:'critical',msg:`Zeitüberschneidung mit ${siteLabel(other.siteId)} (${other.start}–${other.end}).`});}const dup=state.shifts.find(x=>x.id!==ignoreId&&x.employeeId===e.id&&x.date===s.date&&x.siteId===s.siteId&&x.start===s.start&&x.end===s.end);if(dup)warnings.push({level:'critical',msg:`Doppelte Dienstzuweisung: ${fullName(e)} ist am ${fmtDate(dateObj(s.date))} bereits für ${siteLabel(s.siteId)} ${s.start}–${s.end} eingeplant.`});const site=siteBy(s.siteId);if(site?.qual&&e.qual&&!e.qual.toLowerCase().includes(site.qual.toLowerCase()))warnings.push({level:'warning',msg:`Qualifikation „${site.qual}“ ist bei ${fullName(e)} nicht als gültig nachgewiesen.`});}return warnings;}
   function submitForm(form){
+    if(licenseLocked()){
+      toast('Lizenzgesperrt: Änderungen sind nicht erlaubt.',true);
+      return;
+    }
     const data=new FormData(form),v=Object.fromEntries(data.entries());
     if(modalMode?.type==='time-device-reassign'){
       (async()=>{
@@ -911,6 +946,7 @@
     toast(decision==='genehmigt'?'Antrag genehmigt und serverseitig als Abwesenheit eingetragen.':'Antrag abgelehnt.');
   }
   function action(el){const a=el.dataset.action,idv=el.dataset.id;
+    if(licenseLocked()&&isMutatingAction(a)){toast('Lizenzgesperrt: Änderungen sind nicht erlaubt.',true);return;}
     if(a==='profile-menu'){const u=currentUser();showInfoModal('Konto',`<p class="subheading" style="margin-top:0"><b>${safe(u.name)}</b><br>${safe(u.email)} · ${safe(roleNames[u.role]||u.role)}</p>`,false,`<button class="btn" data-action="close-modal">Schließen</button><button class="btn btn-primary" data-action="logout">Abmelden</button>`);return;}
     if(a==='logout'){fetch('/api/auth/logout',{method:'POST',headers:{'X-CSRF-Token':csrfToken,'Content-Type':'application/json'},body:'{}'}).finally(()=>{location.href='/';});return;}
     const masterActions=['new-employee','edit-employee','new-customer','edit-customer','new-site','edit-site'];
@@ -1032,8 +1068,8 @@
   document.addEventListener('click',e=>{const nav=e.target.closest('[data-nav],.nav-item');if(nav){navigate(nav.dataset.nav||nav.dataset.view);return;}const target=e.target.closest('[data-action]');if(!target)return;if(target.dataset.action==='backdrop-close'&&e.target!==target)return;action(target);});
   document.addEventListener('submit',async e=>{
     if(e.target.id==='entity-form'){e.preventDefault();submitForm(e.target);}
-    else if(e.target.id==='server-form'){e.preventDefault();saveServerSettingsForm(e.target);}
-    else if(e.target.id==='company-form'){e.preventDefault();const v=Object.fromEntries(new FormData(e.target).entries());v.emailEnabled=e.target.elements.emailEnabled?.checked?'1':'';state.company={...(state.company||{}),...v,emailEnabled:!!v.emailEnabled};save();render();toast('Unternehmensdaten gespeichert.');}
+    else if(e.target.id==='server-form'){e.preventDefault();if(licenseLocked()){toast('Lizenzgesperrt: Änderungen sind nicht erlaubt.',true);return;}saveServerSettingsForm(e.target);}
+    else if(e.target.id==='company-form'){e.preventDefault();if(licenseLocked()){toast('Lizenzgesperrt: Änderungen sind nicht erlaubt.',true);return;}const v=Object.fromEntries(new FormData(e.target).entries());v.emailEnabled=e.target.elements.emailEnabled?.checked?'1':'';state.company={...(state.company||{}),...v,emailEnabled:!!v.emailEnabled};save();render();toast('Unternehmensdaten gespeichert.');}
     else if(e.target.id==='license-activate-form'){
       e.preventDefault();
       const text=e.target.elements.artifact?.value||'';
