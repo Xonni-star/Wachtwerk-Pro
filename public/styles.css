@@ -38,12 +38,13 @@ body {
 }
 
 .brand { display: flex; align-items: center; gap: 14px; color: #fff; margin-bottom: 28px; }
-.logo {
-  width: 52px; height: 52px; border-radius: 14px;
-  display: grid; place-items: center;
-  background: linear-gradient(145deg, #3b82f6, #1d4ed8);
-  font-weight: 800; font-size: 26px; color: #fff;
-  box-shadow: 0 8px 24px #1d4ed855;
+.brand-logo {
+  display: block;
+  width: min(440px, 100%);
+  height: auto;
+  max-height: 150px;
+  object-fit: contain;
+  object-position: left center;
 }
 .brand h1 { margin: 0; font-size: 26px; letter-spacing: -.03em; }
 .brand h1 span { color: #93c5fd; font-weight: 600; }
