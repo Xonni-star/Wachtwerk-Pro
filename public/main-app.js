@@ -2,7 +2,7 @@
   'use strict';
   const today = new Date();
   const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-  let state={employees:[],customers:[],sites:[],shifts:[],absences:[],requests:[],coverages:[],changeLog:[],changeSeen:{},scheduleArchives:[],company:{},users:[],license:{status:'unconfigured'},timeTracking:{devices:[],tags:[],events:[],corrections:[]}}, view='dashboard', search='', month=new Date(today.getFullYear(),today.getMonth(),1), selectedSiteIds=[], employeeFilter='all', modalMode=null, legalDoc='impressum-hersteller', legalReturn='dashboard', appVersion=0, csrfToken='', saveTimer=null;
+  let state={employees:[],customers:[],sites:[],shifts:[],absences:[],requests:[],coverages:[],changeLog:[],changeSeen:{},scheduleArchives:[],company:{},users:[],timeTracking:{devices:[],tags:[],events:[],corrections:[]}}, view='dashboard', search='', month=new Date(today.getFullYear(),today.getMonth(),1), selectedSiteIds=[], employeeFilter='all', modalMode=null, legalDoc='impressum-hersteller', legalReturn='dashboard', appVersion=0, csrfToken='', saveTimer=null;
   const currentUser=()=> (state.users||[]).find(u=>u.id===state.activeUserId)||(state.users||[])[0]||{id:'',name:'',email:'',role:'employee'};
   const currentRole=()=>currentUser().role;
   const isEmployee=()=>currentRole()==='employee';
@@ -10,9 +10,6 @@
   const isFullScope=()=>['management','admin','dispatcher'].includes(currentRole());
   const canManageUsers=()=>['management','admin'].includes(currentRole());
   const canManageCompany=()=>['management','admin'].includes(currentRole());
-  const canManageLicense=()=>['management','admin'].includes(currentRole());
-  const licenseLocked=()=>Boolean(state.license && state.license.entitled !== true);
-  const licenseLockBanner=()=>licenseLocked()?`<div class="notice-strip license-lock-banner" role="alert"><b>Lizenz gesperrt:</b> Ohne gültiges signiertes Lizenzartefakt sind Stammdaten- und Fachmoduländerungen gesperrt. Lesen, Exportieren, Login und TOTP bleiben möglich. Management und Administrator können die <button class="text-link" data-nav="license">Lizenzverwaltung</button> öffnen und eine Aktivierung durchführen.</div>`:'';
   const mutatingActions=new Set([
     'new-shift','edit-shift','delete-shift','new-employee','edit-employee','new-customer','edit-customer','new-site','edit-site',
     'new-user','edit-user','new-coverage','delete-coverage','new-absence','edit-absence','delete-absence','new-request',
@@ -55,11 +52,6 @@
   const page=document.querySelector('#page'), modalRoot=document.querySelector('#modal-root'), toastRoot=document.querySelector('#toast-root');
   const safe=(s='')=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const save=()=>{
-    if(licenseLocked()){
-      clearTimeout(saveTimer);
-      toast('Lizenzgesperrt: Änderungen werden nicht gespeichert.',true);
-      return;
-    }
     if(!csrfToken) return;
     clearTimeout(saveTimer);
     saveTimer=setTimeout(async()=>{
@@ -395,9 +387,7 @@
     }catch(_){}
   }
   function timeTracking(){
-    const tt=state.timeTracking||{devices:[],tags:[],events:[],corrections:[],license:{}};
-    const licenseState=tt.license||state.license||{status:'unconfigured'};
-    const entitled=Boolean(licenseState.entitled&&licenseState.entitlements?.time_tracking?.enabled);
+    const tt=state.timeTracking||{devices:[],tags:[],events:[],corrections:[]};
     const staff=!isEmployee();
     const eventRows=(tt.events||[]).map(e=>{
       const emp=employeeBy(e.employee_id);
@@ -429,7 +419,6 @@
     const managementActions=staff&&['management','admin'].includes(currentRole())?'<button class="btn" data-action="new-time-device">＋ Gerät</button><button class="btn" data-action="new-time-tag">＋ NFC-Tag</button><button class="btn" data-action="new-time-account">＋ Zeitkonto</button>':'';
     return `${pageTitle('ZEITERFASSUNG','Zeiterfassung','Serverbestätigte Kommen-/Gehen-/Pausenbuchungen, Geräte und Korrekturen.',`${managementActions}${ownActions}`)}
       ${scopeHint()}
-      ${entitled?'':`<div class="validation-box critical"><b>Lizenzmodul time_tracking ist nicht aktiv.</b> Buchungen, Geräte, Tags und Auswertungen werden serverseitig verweigert.</div>`}
       ${staff?`<div class="grid stats-grid">
         ${stat('Geräte',(tt.devices||[]).length,(tt.devices||[]).filter(d=>d.status==='active').length+' aktiv','▣','blue')}
         ${stat('NFC-Tags',(tt.tags||[]).length,(tt.tags||[]).filter(t=>t.status==='active').length+' aktiv','◷','green')}
@@ -464,67 +453,13 @@
         <div class="data-table-wrap"><table><thead><tr><th>ANGELEGT</th><th>MITARBEITER</th><th>GRUND</th><th>ANGEFORDERTE ZEIT</th><th>STATUS</th><th></th></tr></thead><tbody>${correctionRows||'<tr><td colspan="6"><div class="empty-state">Keine Korrekturanträge.</div></td></tr>'}</tbody></table></div>
       </section>`;
   }
-  function license(){
-    const licenseState=state.license||{status:'unconfigured'};
-    const statusLabels={
-      unconfigured:'Nicht aktiviert',
-      active:'Aktiv',
-      offline:'Offline-Frist aktiv',
-      offline_expired:'Offline-Frist abgelaufen',
-      expired:'Abgelaufen',
-      revoked:'Widerrufen',
-      invalid:'Ungültiges Artefakt'
-    };
-    const featureLabels={
-      scheduling:'Dienstplanung',
-      employee_export:'Mitarbeiterexport',
-      reports:'Berichte',
-      mail:'E-Mail-Versand',
-      archives:'Archiv',
-      settings:'Einstellungen',
-      time_tracking:'Zeiterfassung'
-    };
-    const entitlements=Object.entries(licenseState.entitlements||{})
-      .filter(([,value])=>value?.enabled)
-      .map(([feature,value])=>`<li><b>${safe(featureLabels[feature]||feature)}</b>${value.limitValue?` · Limit ${safe(value.limitValue)}`:''}</li>`)
-      .join('');
-    return `${pageTitle('LIZENZVERWALTUNG','Lizenz','Signiertes Lizenzartefakt aktivieren und den lokalen Lizenzstatus prüfen.',`<button class="btn" data-action="refresh-license-status">Status aktualisieren</button>`)}
-      <div class="grid stats-grid">
-        ${stat('Lizenzstatus',statusLabels[licenseState.status]||safe(licenseState.status||'Unbekannt'),'Lokaler Signatur-/Ablaufstatus','▣','green')}
-        ${stat('Offline-Frist',licenseState.offlineGraceDays===7?'7 Tage':licenseState.status==='unconfigured'?'Nicht verfügbar':'Nicht verfügbar','Maximales Offline-Fenster','◷','orange')}
-        ${stat('Installations-ID',safe(licenseState.installationId||'Noch nicht erzeugt'),'Wird für Aktivierung und Statusprüfung verwendet','⌁','blue')}
-        ${stat('Entitlements',Object.keys(licenseState.entitlements||{}).filter(feature=>licenseState.entitlements[feature]?.enabled).length,'Serverseitig geprüfte Funktionen','⚿','green')}
-      </div>
-      <div class="panel-grid" style="margin-top:16px">
-        <article class="panel">
-          <h2>Lizenzartefakt aktivieren</h2>
-          <form id="license-activate-form" class="form-grid">
-            <div class="form-field">
-              <label for="license-artifact-file">Lizenzartefakt laden</label>
-              <input id="license-artifact-file" type="file" accept=".json,application/json">
-            </div>
-            <div class="form-field">
-              <label for="license-artifact-json">Lizenzartefakt als JSON</label>
-              <textarea id="license-artifact-json" name="artifact" rows="10" required></textarea>
-            </div>
-            <button class="btn btn-primary" type="submit">Lizenz aktivieren</button>
-          </form>
-        </article>
-        <article class="panel">
-          <h2>Aktuelle Entitlements</h2>
-          ${entitlements?`<ul class="license-entitlements">${entitlements}</ul>`:'<div class="empty-state">Keine aktiven Entitlements verfügbar.</div>'}
-          <div class="validation-box ${licenseState.entitled?'':'critical'}">${licenseState.entitled?'Lizenz ist signaturgeprüft und serverseitig aktiv.':`Lizenzstatus: ${safe(statusLabels[licenseState.status]||licenseState.status||'Unbekannt')}`}</div>
-        </article>
-      </div>`;
-  }
-  const views={dashboard,schedule,employees,users,absences,me,sites,reports,legal,settings,license,'time-tracking':timeTracking};
-  const titles={dashboard:'Überblick',schedule:'Dienstplanung',employees:'Mitarbeiter',users:'Benutzer & Rechte',absences:'Abwesenheiten',me:'Mein Dienstplan','sites':'Kunden & Objekte',reports:'Berichte',legal:'Rechtliches',settings:'Einstellungen',license:'Lizenz','time-tracking':'Zeiterfassung'};
+  const views={dashboard,schedule,employees,users,absences,me,sites,reports,legal,settings,'time-tracking':timeTracking};
+  const titles={dashboard:'Überblick',schedule:'Dienstplanung',employees:'Mitarbeiter',users:'Benutzer & Rechte',absences:'Abwesenheiten',me:'Mein Dienstplan','sites':'Kunden & Objekte',reports:'Berichte',legal:'Rechtliches',settings:'Einstellungen','time-tracking':'Zeiterfassung'};
   function render(){
     if(isEmployee()&&view!=='me'&&view!=='legal')view='me';
     if(!isEmployee()&&view==='me')view='dashboard';
     if(!canManageUsers()&&view==='users')view='dashboard';
     if(!canManageCompany()&&view==='settings')view='dashboard';
-    if(!canManageLicense()&&view==='license')view='dashboard';
     if(currentRole()==='site_lead'){const allowed=scopedSiteIds();selectedSiteIds=selectedSiteIds.filter(idv=>allowed.includes(idv));if(!selectedSiteIds.length)selectedSiteIds=allowed.slice(0,1);}
     document.body.classList.toggle('role-employee',isEmployee());
     const user=currentUser();
@@ -533,24 +468,9 @@
     document.querySelectorAll('.nav-employee-only').forEach(x=>x.style.display=isEmployee()?'':'none');
     document.querySelectorAll('.nav-item[data-view="users"]').forEach(x=>x.style.display=canManageUsers()?'':'none');
     document.querySelectorAll('.nav-item[data-view="settings"]').forEach(x=>x.style.display=canManageCompany()?'':'none');
-    document.querySelectorAll('.nav-item[data-view="license"]').forEach(x=>x.style.display=canManageLicense()? '':'none');
     document.documentElement.classList.toggle('is-site-lead',currentRole()==='site_lead');
     document.querySelector('#open-count').textContent=state.shifts.filter(s=>!s.employeeId&&s.date>=ymd(today)&&scopedSiteIds().includes(s.siteId)).length;
-    page.innerHTML=licenseLockBanner()+((views[view]||dashboard)());
-    if(licenseLocked()){
-      page.querySelectorAll('[data-action]').forEach(el=>{
-        if(isMutatingAction(el.dataset.action)){
-          el.disabled=true;
-          el.setAttribute('aria-disabled','true');
-        }
-      });
-      page.querySelectorAll('button[type="submit"]').forEach(el=>{
-        if(!el.closest('#license-activate-form')){el.disabled=true;el.setAttribute('aria-disabled','true');}
-      });
-      document.querySelectorAll('[data-action="new-shift"],[data-action^="new-"],[data-action^="edit-"],[data-action^="delete-"]').forEach(el=>{
-        if(isMutatingAction(el.dataset.action)){el.disabled=true;el.setAttribute('aria-disabled','true');}
-      });
-    }
+    page.innerHTML=(views[view]||dashboard)();
     if(view==='settings')loadServerSettings();
     document.querySelector('#crumb').textContent=titles[view]||'Überblick';
     const comp=state.company||{};
@@ -569,7 +489,7 @@
     document.querySelector('#today-label').textContent=new Intl.DateTimeFormat('de-DE',{weekday:'short',day:'2-digit',month:'short'}).format(today);
     page.focus({preventScroll:true});
   }
-  function navigate(v){if(!views[v])return;if(isEmployee()&&v!=='me'&&v!=='legal')v='me';if(!canManageUsers()&&v==='users')v='dashboard';if(!canManageCompany()&&v==='settings')v='dashboard';if(!canManageLicense()&&v==='license')v='dashboard';view=v;search='';document.querySelector('#sidebar').classList.remove('open');render();}
+  function navigate(v){if(!views[v])return;if(isEmployee()&&v!=='me'&&v!=='legal')v='me';if(!canManageUsers()&&v==='users')v='dashboard';if(!canManageCompany()&&v==='settings')v='dashboard';view=v;search='';document.querySelector('#sidebar').classList.remove('open');render();}
   const formField=(label,name,val='',type='text',extra='')=>`<div class="form-field"><label for="f-${name}">${label}</label><input id="f-${name}" name="${name}" type="${type}" value="${safe(val)}" ${extra}></div>`;
   function showModal(title,body,submitLabel='Speichern',data={}){modalMode=data;modalRoot.innerHTML=`<div class="modal-backdrop" data-action="backdrop-close"><div class="modal" role="dialog" aria-modal="true"><div class="modal-head"><h2>${title}</h2><button class="modal-close" data-action="close-modal" aria-label="Schließen">×</button></div><form id="entity-form"><div class="modal-body">${body}</div><div class="modal-footer"><button type="button" class="btn" data-action="close-modal">Abbrechen</button><button type="submit" class="btn btn-primary">${submitLabel}</button></div></form></div></div>`;const first=modalRoot.querySelector('input,select');if(first)first.focus();}
   function closeModal(){modalRoot.innerHTML='';modalMode=null;}
@@ -635,10 +555,6 @@
   }
   function conflictCheck(s,ignoreId){const warnings=[];const e=employeeBy(s.employeeId);if(!e&&s.employeeId)warnings.push({level:'critical',msg:'Ausgewählter Mitarbeiter existiert nicht mehr.'});if(e&&e.status!=='Aktiv')warnings.push({level:'warning',msg:`${fullName(e)} ist als „${e.status}“ markiert.`});if(e){if(s.siteId&&s.date&&!eligibleForSite(e,s.siteId,s.date))warnings.push({level:'critical',msg:`${fullName(e)} ist für ${siteLabel(s.siteId)} am ${fmtDate(dateObj(s.date))} nicht zugewiesen.`});const abs=state.absences.find(a=>a.employeeId===e.id&&a.date===s.date);if(abs)warnings.push({level:'critical',msg:`${fullName(e)} ist am ${fmtDate(dateObj(s.date))} als ${abs.type} eingetragen.`});for(const other of state.shifts.filter(x=>x.id!==ignoreId&&x.employeeId===e.id&&x.date===s.date)){const a0=timeToMin(s.start),a1=a0+shiftDuration(s),b0=timeToMin(other.start),b1=b0+shiftDuration(other);if(a0<b1&&b0<a1)warnings.push({level:'critical',msg:`Zeitüberschneidung mit ${siteLabel(other.siteId)} (${other.start}–${other.end}).`});}const dup=state.shifts.find(x=>x.id!==ignoreId&&x.employeeId===e.id&&x.date===s.date&&x.siteId===s.siteId&&x.start===s.start&&x.end===s.end);if(dup)warnings.push({level:'critical',msg:`Doppelte Dienstzuweisung: ${fullName(e)} ist am ${fmtDate(dateObj(s.date))} bereits für ${siteLabel(s.siteId)} ${s.start}–${s.end} eingeplant.`});const site=siteBy(s.siteId);if(site?.qual&&e.qual&&!e.qual.toLowerCase().includes(site.qual.toLowerCase()))warnings.push({level:'warning',msg:`Qualifikation „${site.qual}“ ist bei ${fullName(e)} nicht als gültig nachgewiesen.`});}return warnings;}
   function submitForm(form){
-    if(licenseLocked()){
-      toast('Lizenzgesperrt: Änderungen sind nicht erlaubt.',true);
-      return;
-    }
     const data=new FormData(form),v=Object.fromEntries(data.entries());
     if(modalMode?.type==='time-device-reassign'){
       (async()=>{
@@ -946,7 +862,6 @@
     toast(decision==='genehmigt'?'Antrag genehmigt und serverseitig als Abwesenheit eingetragen.':'Antrag abgelehnt.');
   }
   function action(el){const a=el.dataset.action,idv=el.dataset.id;
-    if(licenseLocked()&&isMutatingAction(a)){toast('Lizenzgesperrt: Änderungen sind nicht erlaubt.',true);return;}
     if(a==='profile-menu'){const u=currentUser();showInfoModal('Konto',`<p class="subheading" style="margin-top:0"><b>${safe(u.name)}</b><br>${safe(u.email)} · ${safe(roleNames[u.role]||u.role)}</p>`,false,`<button class="btn" data-action="close-modal">Schließen</button><button class="btn btn-primary" data-action="logout">Abmelden</button>`);return;}
     if(a==='logout'){fetch('/api/auth/logout',{method:'POST',headers:{'X-CSRF-Token':csrfToken,'Content-Type':'application/json'},body:'{}'}).finally(()=>{location.href='/';});return;}
     const masterActions=['new-employee','edit-employee','new-customer','edit-customer','new-site','edit-site'];
@@ -1068,40 +983,8 @@
   document.addEventListener('click',e=>{const nav=e.target.closest('[data-nav],.nav-item');if(nav){navigate(nav.dataset.nav||nav.dataset.view);return;}const target=e.target.closest('[data-action]');if(!target)return;if(target.dataset.action==='backdrop-close'&&e.target!==target)return;action(target);});
   document.addEventListener('submit',async e=>{
     if(e.target.id==='entity-form'){e.preventDefault();submitForm(e.target);}
-    else if(e.target.id==='server-form'){e.preventDefault();if(licenseLocked()){toast('Lizenzgesperrt: Änderungen sind nicht erlaubt.',true);return;}saveServerSettingsForm(e.target);}
-    else if(e.target.id==='company-form'){e.preventDefault();if(licenseLocked()){toast('Lizenzgesperrt: Änderungen sind nicht erlaubt.',true);return;}const v=Object.fromEntries(new FormData(e.target).entries());v.emailEnabled=e.target.elements.emailEnabled?.checked?'1':'';state.company={...(state.company||{}),...v,emailEnabled:!!v.emailEnabled};save();render();toast('Unternehmensdaten gespeichert.');}
-    else if(e.target.id==='license-activate-form'){
-      e.preventDefault();
-      const text=e.target.elements.artifact?.value||'';
-      let artifact;
-      try{artifact=JSON.parse(text);}catch(_){toast('Lizenzartefakt ist kein gültiges JSON.',true);return;}
-      try{
-        const res=await fetch('/api/license/activate',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({artifact})});
-        const data=await res.json().catch(()=>({}));
-        if(!res.ok)throw new Error(data.error||'Lizenzaktivierung fehlgeschlagen');
-        state.license={...data.license,installationId:data.installationId};
-        render();
-        toast('Lizenz wurde lokal signaturgeprüft und aktiviert.');
-      }catch(err){toast(err.message||'Lizenzaktivierung fehlgeschlagen.',true);}
-    }
-  });
-  document.addEventListener('change',e=>{
-    if(e.target.id==='license-artifact-file'&&e.target.files?.[0]){
-      const reader=new FileReader();
-      reader.onload=()=>{const textarea=document.querySelector('#license-artifact-json');if(textarea)textarea.value=String(reader.result||'');};
-      reader.readAsText(e.target.files[0],'utf-8');
-    }
-  });
-  document.addEventListener('click',async e=>{
-    if(!e.target.closest('[data-action="refresh-license-status"]'))return;
-    try{
-      const res=await fetch('/api/license/status');
-      const data=await res.json().catch(()=>({}));
-      if(!res.ok)throw new Error(data.error||'Lizenzstatus konnte nicht geprüft werden');
-      state.license={...data.license,installationId:data.installationId};
-      render();
-      toast('Lizenzstatus aktualisiert.');
-    }catch(err){toast(err.message||'Lizenzstatus konnte nicht geprüft werden.',true);}
+    else if(e.target.id==='server-form'){e.preventDefault();saveServerSettingsForm(e.target);}
+    else if(e.target.id==='company-form'){e.preventDefault();const v=Object.fromEntries(new FormData(e.target).entries());v.emailEnabled=e.target.elements.emailEnabled?.checked?'1':'';state.company={...(state.company||{}),...v,emailEnabled:!!v.emailEnabled};save();render();toast('Unternehmensdaten gespeichert.');}
   });
   document.addEventListener('input',e=>{if(e.target.id==='employee-search'||e.target.id==='schedule-search'||e.target.id==='site-search'||e.target.id==='user-search'){search=e.target.value;const pos=e.target.selectionStart;render();const next=document.querySelector(`#${e.target.id}`);next?.focus();next?.setSelectionRange(pos,pos);}});
   document.addEventListener('change',e=>{

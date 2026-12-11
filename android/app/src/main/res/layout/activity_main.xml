@@ -6,6 +6,13 @@
     android:padding="24dp"
     android:background="#F4F7FB">
 
+    <ImageView
+        android:layout_width="match_parent"
+        android:layout_height="112dp"
+        android:src="@drawable/wachtwerk_pro_logo"
+        android:scaleType="fitCenter"
+        android:contentDescription="Wachtwerk-Pro" />
+
     <LinearLayout
         android:id="@+id/setupPanel"
         android:layout_width="match_parent"

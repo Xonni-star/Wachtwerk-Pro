@@ -4,7 +4,6 @@ const crypto = require('crypto');
 const express = require('express');
 const PDFDocument = require('pdfkit');
 const { readState, scopeFor } = require('../state');
-const { evaluateStoredLicense } = require('../licensing/license-store');
 
 const ACCEPTED_EVENTS = new Set(['check_in', 'break_start', 'break_end', 'check_out']);
 const STATE_BY_EVENT = {
@@ -271,19 +270,16 @@ function createTimeTrackingRouter(options) {
     requireSession,
     requireCsrf,
     requireSameOrigin,
-    requireLicenseFeature,
-    publicKeyPem,
     settingsSecret
   } = options;
   const router = express.Router();
-  const licensedRead = [requireSession(true)];
-  const licensedMutation = [requireSession(true), requireCsrf, requireSameOrigin, requireLicenseFeature('time_tracking', pool, publicKeyPem)];
+  const readAccess = [requireSession(true)];
+  const mutationAccess = [requireSession(true), requireCsrf, requireSameOrigin];
 
   router.get('/bootstrap', requireSession(true), async (req, res, next) => {
     try {
       const full = await readState(pool);
       const scope = scopedSiteAndEmployeeIds(full, req.session);
-      const license = await evaluateStoredLicense(pool, publicKeyPem, { source: 'offline' });
       const params = [];
       let devicesSql = 'SELECT * FROM time_tracking_devices ORDER BY created_at DESC';
       let tagsSql = 'SELECT * FROM time_tracking_tags ORDER BY created_at DESC';
@@ -324,15 +320,14 @@ function createTimeTrackingRouter(options) {
         devices: devices.rows,
         tags: tags.rows,
         events: events.rows,
-        corrections: corrections.rows,
-        license
+        corrections: corrections.rows
       });
     } catch (error) {
       next(error);
     }
   });
 
-  router.get('/devices', licensedRead, async (req, res, next) => {
+  router.get('/devices', readAccess, async (req, res, next) => {
     try {
       if (req.session.role === 'employee') return res.status(403).json({ error: 'Keine Geräteverwaltung für Mitarbeiter' });
       const full = await readState(pool);
@@ -357,7 +352,7 @@ function createTimeTrackingRouter(options) {
     }
   });
 
-  router.post('/devices', licensedMutation, async (req, res, next) => {
+  router.post('/devices', mutationAccess, async (req, res, next) => {
     try {
       if (!['management', 'admin'].includes(req.session.role)) return res.status(403).json({ error: 'Keine Geräteverwaltungsberechtigung' });
       const id = safeText(req.body?.id || crypto.randomUUID(), 100);
@@ -397,7 +392,7 @@ function createTimeTrackingRouter(options) {
     }
   });
 
-  router.patch('/devices/:id', licensedMutation, async (req, res, next) => {
+  router.patch('/devices/:id', mutationAccess, async (req, res, next) => {
     try {
       if (!['management', 'admin'].includes(req.session.role)) return res.status(403).json({ error: 'Keine Geräteverwaltungsberechtigung' });
       const id = safeText(req.params.id, 100);
@@ -438,7 +433,7 @@ function createTimeTrackingRouter(options) {
     }
   });
 
-  router.get('/devices/:id/details', licensedRead, async (req, res, next) => {
+  router.get('/devices/:id/details', readAccess, async (req, res, next) => {
     try {
       if (req.session.role === 'employee') return res.status(403).json({ error: 'Keine Geräteverwaltung für Mitarbeiter' });
       const id = safeText(req.params.id, 100);
@@ -495,7 +490,7 @@ function createTimeTrackingRouter(options) {
     }
   });
 
-  router.get('/devices/:id/history', licensedRead, async (req, res, next) => {
+  router.get('/devices/:id/history', readAccess, async (req, res, next) => {
     try {
       if (req.session.role === 'employee') return res.status(403).json({ error: 'Keine Geräteverwaltung für Mitarbeiter' });
       const id = safeText(req.params.id, 100);
@@ -520,7 +515,7 @@ function createTimeTrackingRouter(options) {
     }
   });
 
-  router.post('/devices/:id/action', licensedMutation, async (req, res, next) => {
+  router.post('/devices/:id/action', mutationAccess, async (req, res, next) => {
     try {
       if (!['management', 'admin'].includes(req.session.role)) {
         return res.status(403).json({ error: 'Keine Geräteverwaltungsberechtigung' });
@@ -585,7 +580,7 @@ function createTimeTrackingRouter(options) {
     }
   });
 
-  router.get('/tags', licensedRead, async (req, res, next) => {
+  router.get('/tags', readAccess, async (req, res, next) => {
     try {
       if (req.session.role === 'employee') return res.status(403).json({ error: 'Keine Tag-Verwaltung für Mitarbeiter' });
       const full = await readState(pool);
@@ -599,7 +594,7 @@ function createTimeTrackingRouter(options) {
     }
   });
 
-  router.post('/tags', licensedMutation, async (req, res, next) => {
+  router.post('/tags', mutationAccess, async (req, res, next) => {
     try {
       if (!['management', 'admin'].includes(req.session.role)) return res.status(403).json({ error: 'Keine Tag-Verwaltungsberechtigung' });
       const id = safeText(req.body?.id, 200);
@@ -636,7 +631,7 @@ function createTimeTrackingRouter(options) {
     }
   });
 
-  router.patch('/tags/:id', licensedMutation, async (req, res, next) => {
+  router.patch('/tags/:id', mutationAccess, async (req, res, next) => {
     try {
       if (!['management', 'admin'].includes(req.session.role)) return res.status(403).json({ error: 'Keine Tag-Verwaltungsberechtigung' });
       const id = safeText(req.params.id, 200);
@@ -666,7 +661,7 @@ function createTimeTrackingRouter(options) {
     }
   });
 
-  router.post('/nfc/challenge', licensedMutation, async (req, res, next) => {
+  router.post('/nfc/challenge', mutationAccess, async (req, res, next) => {
     try {
       if (!['management', 'admin', 'dispatcher', 'site_lead', 'employee'].includes(req.session.role)) return res.status(403).json({ error: 'Keine Berechtigung' });
       const deviceId = safeText(req.body?.deviceId, 100);
@@ -697,8 +692,6 @@ function createTimeTrackingRouter(options) {
       next(error);
     }
   });
-
-  const licensedTerminal = [requireLicenseFeature('time_tracking', pool, publicKeyPem)];
 
   async function verifyTerminalDevice(client, deviceId, deviceToken) {
     if (!deviceId || !deviceToken) {
@@ -827,7 +820,7 @@ function createTimeTrackingRouter(options) {
     }
   });
 
-  router.post('/terminal/nfc/challenge', licensedTerminal, async (req, res, next) => {
+  router.post('/terminal/nfc/challenge', async (req, res, next) => {
     try {
       const deviceId = safeText(req.get('x-device-id'), 100);
       const deviceToken = safeText(req.get('x-device-token'), 200);
@@ -858,7 +851,7 @@ function createTimeTrackingRouter(options) {
     }
   });
 
-  router.post('/terminal/resolve', licensedTerminal, async (req, res, next) => {
+  router.post('/terminal/resolve', async (req, res, next) => {
     try {
       const deviceId = safeText(req.get('x-device-id'), 100);
       const deviceToken = safeText(req.get('x-device-token'), 200);
@@ -1035,7 +1028,7 @@ function createTimeTrackingRouter(options) {
     };
   }
 
-  router.post('/terminal/events/book', licensedTerminal, async (req, res, next) => {
+  router.post('/terminal/events/book', async (req, res, next) => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
@@ -1060,7 +1053,7 @@ function createTimeTrackingRouter(options) {
     }
   });
 
-  router.post('/terminal/sync/batch', licensedTerminal, async (req, res, next) => {
+  router.post('/terminal/sync/batch', async (req, res, next) => {
     const operations = Array.isArray(req.body?.operations) ? req.body.operations : [];
     if (!operations.length) return res.status(400).json({ error: 'Mindestens eine Operation ist erforderlich' });
     if (operations.length > 500) return res.status(413).json({ error: 'Batch enthält zu viele Operationen' });
@@ -1221,7 +1214,7 @@ function createTimeTrackingRouter(options) {
     return { httpStatus: 201, result: { ok: true, duplicate: false, status: 'accepted', eventId: id, state: stateAfter, shiftId: shift.id } };
   }
 
-  router.post('/events/check-in', licensedMutation, async (req, res, next) => {
+  router.post('/events/check-in', mutationAccess, async (req, res, next) => {
     req.body = { ...req.body, eventType: 'check_in' };
     const client = await pool.connect();
     try {
@@ -1244,7 +1237,7 @@ function createTimeTrackingRouter(options) {
     ['/events/break-end', 'break_end'],
     ['/events/check-out', 'check_out']
   ]) {
-    router.post(path, licensedMutation, async (req, res, next) => {
+    router.post(path, mutationAccess, async (req, res, next) => {
       req.body = { ...req.body, eventType };
       const client = await pool.connect();
       try {
@@ -1264,7 +1257,7 @@ function createTimeTrackingRouter(options) {
     });
   }
 
-  router.post('/sync/batch', licensedMutation, async (req, res, next) => {
+  router.post('/sync/batch', mutationAccess, async (req, res, next) => {
     const operations = Array.isArray(req.body?.operations) ? req.body.operations : [];
     if (!operations.length) return res.status(400).json({ error: 'Mindestens eine Operation ist erforderlich' });
     if (operations.length > 500) return res.status(413).json({ error: 'Batch enthält zu viele Operationen' });
@@ -1287,7 +1280,7 @@ function createTimeTrackingRouter(options) {
     }
   });
 
-  router.get('/events', licensedRead, async (req, res, next) => {
+  router.get('/events', readAccess, async (req, res, next) => {
     try {
       const full = await readState(pool);
       const scope = scopedSiteAndEmployeeIds(full, req.session);
@@ -1332,7 +1325,7 @@ function createTimeTrackingRouter(options) {
     }
   });
 
-  router.post('/corrections', licensedMutation, async (req, res, next) => {
+  router.post('/corrections', mutationAccess, async (req, res, next) => {
     try {
       const eventId = safeText(req.body?.eventId, 100);
       const requestedTime = clientTimeParts(req.body?.requestedTime);
@@ -1364,7 +1357,7 @@ function createTimeTrackingRouter(options) {
     }
   });
 
-  router.post('/corrections/:id/decision', licensedMutation, async (req, res, next) => {
+  router.post('/corrections/:id/decision', mutationAccess, async (req, res, next) => {
     try {
       if (!['management', 'admin', 'dispatcher', 'site_lead'].includes(req.session.role)) return res.status(403).json({ error: 'Keine Korrekturberechtigung' });
       const decision = req.body?.decision;
@@ -1406,7 +1399,7 @@ function createTimeTrackingRouter(options) {
     }
   });
 
-  router.get('/time-accounts', licensedRead, async (req, res, next) => {
+  router.get('/time-accounts', readAccess, async (req, res, next) => {
     try {
       const full = await readState(pool);
       const scope = scopedSiteAndEmployeeIds(full, req.session);
@@ -1433,7 +1426,7 @@ function createTimeTrackingRouter(options) {
     }
   });
 
-  router.patch('/time-accounts/:employeeId', licensedMutation, async (req, res, next) => {
+  router.patch('/time-accounts/:employeeId', mutationAccess, async (req, res, next) => {
     try {
       if (!['management', 'admin'].includes(req.session.role)) return res.status(403).json({ error: 'Keine Zeitkonten-Berechtigung' });
       const employeeId = safeText(req.params.employeeId, 100);
@@ -1470,7 +1463,7 @@ function createTimeTrackingRouter(options) {
     }
   });
 
-  router.post('/time-accounts/:employeeId/entries', licensedMutation, async (req, res, next) => {
+  router.post('/time-accounts/:employeeId/entries', mutationAccess, async (req, res, next) => {
     try {
       if (!['management', 'admin', 'dispatcher'].includes(req.session.role)) return res.status(403).json({ error: 'Keine Zeitkonto-Freigabeberechtigung' });
       const employeeId = safeText(req.params.employeeId, 100);
@@ -1590,10 +1583,10 @@ function createTimeTrackingRouter(options) {
     }
   }
 
-  router.get('/reports/daily', licensedRead, reportData);
-  router.get('/reports/monthly', licensedRead, reportData);
+  router.get('/reports/daily', readAccess, reportData);
+  router.get('/reports/monthly', readAccess, reportData);
 
-  router.get('/reports/dashboard', licensedRead, async (req, res, next) => {
+  router.get('/reports/dashboard', readAccess, async (req, res, next) => {
     try {
       const full = await readState(pool);
       const scope = scopedSiteAndEmployeeIds(full, req.session);
@@ -1657,7 +1650,7 @@ function createTimeTrackingRouter(options) {
     }
   });
 
-  router.get('/reports/export.csv', licensedRead, async (req, res, next) => {
+  router.get('/reports/export.csv', readAccess, async (req, res, next) => {
     try {
       const full = await readState(pool);
       const scope = scopedSiteAndEmployeeIds(full, req.session);
@@ -1709,7 +1702,7 @@ function createTimeTrackingRouter(options) {
     }
   });
 
-  router.get('/reports/export.pdf', licensedRead, async (req, res, next) => {
+  router.get('/reports/export.pdf', readAccess, async (req, res, next) => {
     try {
       const full = await readState(pool);
       const scope = scopedSiteAndEmployeeIds(full, req.session);
@@ -1760,7 +1753,7 @@ function createTimeTrackingRouter(options) {
     }
   });
 
-  router.get('/sync/pending/:clientId', licensedRead, async (req, res, next) => {
+  router.get('/sync/pending/:clientId', readAccess, async (req, res, next) => {
     if (!['management', 'admin', 'dispatcher', 'site_lead', 'employee'].includes(req.session.role)) return res.status(403).json({ error: 'Keine Berechtigung' });
     const clientId = safeText(req.params.clientId, 100);
     if (!clientId) return res.status(400).json({ error: 'Client-ID erforderlich' });
