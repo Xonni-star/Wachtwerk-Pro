@@ -413,31 +413,3 @@ html.is-site-lead .notice-strip.scope-hint{border-color:#f2d9a8;background:#fff8
 @media print{body.print-matrix .matrix-logo{display:none}}
 .change-dismissed td{opacity:.5}
 .change-panel .table-actions{font-size:.8rem}
-
-/* ---------- Lizenzverwaltung ---------- */
-#license-artifact-json{
-  width:100%;
-  min-height:220px;
-  border:1px solid var(--border);
-  border-radius:8px;
-  padding:10px;
-  resize:vertical;
-  background:#fff;
-  color:var(--text);
-  font:600 .68rem/1.55 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono",monospace;
-}
-.license-entitlements{
-  display:grid;
-  gap:8px;
-  margin:0 0 16px;
-  padding:0;
-  list-style:none;
-}
-.license-entitlements li{
-  padding:9px 10px;
-  border:1px solid var(--border);
-  border-radius:8px;
-  background:var(--surface);
-  font-size:.72rem;
-  color:var(--text-muted);
-}

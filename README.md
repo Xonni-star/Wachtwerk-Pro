@@ -11,6 +11,12 @@ Abwesenheiten, PDF-Matrizen und E-Mail-Versand.
 - PDF-Erzeugung und SMTP-Versand serverseitig
 - Docker Compose mit App, PostgreSQL, Mailpit (Test) und Caddy/TLS
 - Domain und SMTP werden **in der App** eingetragen, nicht in `.env`
+- Keine Lizenzserver-, Lizenzartefakt- oder Entitlement-Prüfung; Auslieferung ausschließlich über Produktversionen
+
+Die historische additive Migration `db/migrations/002_license_integration.sql`
+bleibt aus Rückwärtskompatibilitätsgründen erhalten. Ihre Lizenztabellen sind
+ungenutzt und werden weder geleert noch gelöscht. Bestehende Fachdaten bleiben
+davon unberührt.
 
 ---
 

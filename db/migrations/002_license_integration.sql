@@ -1,3 +1,5 @@
+-- Historische additive Lizenzmigration. Die Tabellen bleiben erhalten, werden
+-- seit der Entfernung der Lizenzprüfung aber nicht mehr verwendet.
 CREATE TABLE IF NOT EXISTS license_local_state (
   id INT PRIMARY KEY CHECK (id = 1),
   installation_id TEXT NOT NULL,

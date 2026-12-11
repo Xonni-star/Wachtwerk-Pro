@@ -76,7 +76,6 @@ Voraussetzungen:
 - Android SDK 35
 - Mindest-SDK 26
 - JDK 17
-- ein serverseitig aktiviertes, lizenziertes Terminalgeraet
 
 ```sh
 cd android
